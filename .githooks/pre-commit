@@ -1,0 +1,3 @@
+#!/bin/sh
+# Типы, линтер, формат и тесты — то же, что npm run check.
+npm run check --silent

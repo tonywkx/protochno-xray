@@ -1,0 +1,22 @@
+#!/bin/sh
+# Заголовок по Conventional Commits, без трейлеров соавторства.
+msg_file="$1"
+subject=$(head -n1 "$msg_file")
+
+case "$subject" in
+  "Merge "* | "Revert \""*) exit 0 ;;
+esac
+
+pattern='^(feat|fix|refactor|perf|test|docs|build|ci|chore|style|revert)(\([a-z0-9-]+\))?!?: .+$'
+if ! printf '%s' "$subject" | grep -Eq "$pattern"; then
+  echo "commit-msg: заголовок не по Conventional Commits: $subject" >&2
+  exit 1
+fi
+if [ "${#subject}" -gt 72 ]; then
+  echo "commit-msg: заголовок длиннее 72 символов" >&2
+  exit 1
+fi
+if grep -qi '^co-authored-by:' "$msg_file"; then
+  echo "commit-msg: трейлеры Co-Authored-By не используем" >&2
+  exit 1
+fi

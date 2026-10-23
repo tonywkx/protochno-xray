@@ -38,6 +38,15 @@ export function wallHeight(layout: Layout, wall: Wall): number {
   return wall.height ?? wallLevel(layout, wall).height;
 }
 
+/** Этаж комнаты — этаж узлов её контура. */
+export function roomLevel(layout: Layout, room: Room): Level {
+  const firstVertexId = room.boundary[0];
+  if (firstVertexId === undefined) {
+    throw new Error(`У комнаты ${room.id} пустой контур`);
+  }
+  return getEntity(layout.levels, getEntity(layout.vertices, firstVertexId).levelId);
+}
+
 /** Стена между двумя узлами в любом направлении. */
 export function findWallBetween(layout: Layout, a: string, b: string): Wall | undefined {
   return Object.values(layout.walls).find(

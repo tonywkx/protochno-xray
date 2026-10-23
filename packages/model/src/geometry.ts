@@ -96,6 +96,33 @@ export function intersectLines(a: Line, b: Line): Point | undefined {
   return add(a.point, scale(a.direction, along));
 }
 
+/**
+ * Часть многоугольника, где `dot(p − point, normal) ≥ 0` (алгоритм Сазерленда — Ходжмена).
+ * Невыпуклый контур тоже годится: лишние рёбра ложатся на прямую отсечения и не дают площади.
+ */
+export function clipPolygonToHalfPlane(
+  polygon: readonly Point[],
+  point: Point,
+  normal: Point,
+): Point[] {
+  const side = (vertex: Point) => dot(subtract(vertex, point), normal);
+  const clipped: Point[] = [];
+
+  for (const [previous, current] of cyclicPairs(polygon)) {
+    const previousSide = side(previous);
+    const currentSide = side(current);
+    // Только строгое пересечение: вершина на прямой и так попадёт в результат, без дубля.
+    if ((previousSide > 0 && currentSide < 0) || (previousSide < 0 && currentSide > 0)) {
+      const t = previousSide / (previousSide - currentSide);
+      clipped.push(add(previous, scale(subtract(current, previous), t)));
+    }
+    if (currentSide >= 0) {
+      clipped.push(current);
+    }
+  }
+  return clipped;
+}
+
 /** Есть ли у отрезков `ab` и `cd` общая точка, включая касание концом и наложение. */
 export function segmentsIntersect(a: Point, b: Point, c: Point, d: Point): boolean {
   const abToC = orientation(a, b, c);

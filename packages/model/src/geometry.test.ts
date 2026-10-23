@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  clipPolygonToHalfPlane,
   cyclicPairs,
   distance,
   intersectLines,
@@ -73,6 +74,52 @@ describe('cyclicPairs', () => {
       [2, 3],
     ]);
     expect(cyclicPairs([])).toEqual([]);
+  });
+});
+
+describe('clipPolygonToHalfPlane', () => {
+  it('отрезает часть контура по другую сторону от нормали', () => {
+    const clipped = clipPolygonToHalfPlane(square, { x: 250, y: 0 }, { x: -1, y: 0 });
+    expect(clipped).toEqual([
+      { x: 0, y: 0 },
+      { x: 250, y: 0 },
+      { x: 250, y: 1000 },
+      { x: 0, y: 1000 },
+    ]);
+  });
+
+  it('оставляет контур целиком, если он весь со стороны нормали', () => {
+    expect(clipPolygonToHalfPlane(square, { x: -1, y: 0 }, { x: 1, y: 0 })).toEqual(square);
+  });
+
+  it('возвращает пустой контур, если он весь по другую сторону', () => {
+    expect(clipPolygonToHalfPlane(square, { x: 2000, y: 0 }, { x: 1, y: 0 })).toEqual([]);
+  });
+
+  it('не дублирует вершины, лежащие на прямой отсечения', () => {
+    const triangle = [
+      { x: 0, y: 0 },
+      { x: 1000, y: 0 },
+      { x: 500, y: 1000 },
+    ];
+    expect(clipPolygonToHalfPlane(triangle, { x: 500, y: 0 }, { x: 1, y: 0 })).toEqual([
+      { x: 500, y: 0 },
+      { x: 1000, y: 0 },
+      { x: 500, y: 1000 },
+    ]);
+  });
+
+  it('режет невыпуклый контур без потери площади', () => {
+    const lShape = [
+      { x: 0, y: 0 },
+      { x: 4000, y: 0 },
+      { x: 4000, y: 2000 },
+      { x: 2000, y: 2000 },
+      { x: 2000, y: 4000 },
+      { x: 0, y: 4000 },
+    ];
+    const upper = clipPolygonToHalfPlane(lShape, { x: 0, y: 1000 }, { x: 0, y: 1 });
+    expect(polygonArea(upper)).toBe(12_000_000 - 4_000_000);
   });
 });
 

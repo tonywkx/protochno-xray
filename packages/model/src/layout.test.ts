@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findEntity, getEntity, roomAxialArea, wallHeight, wallLength } from './layout';
+import { findEntity, getEntity, roomAxialArea, roomLevel, wallHeight, wallLength } from './layout';
 import { createStudioLayout } from './test-fixtures';
 
 describe('findEntity', () => {
@@ -50,5 +50,12 @@ describe('roomAxialArea', () => {
   it('считает площадь по осям стен', () => {
     const layout = createStudioLayout();
     expect(roomAxialArea(layout, getEntity(layout.rooms, 'studio'))).toBe(24_000_000);
+  });
+});
+
+describe('roomLevel', () => {
+  it('берёт этаж узлов контура', () => {
+    const layout = createStudioLayout();
+    expect(roomLevel(layout, getEntity(layout.rooms, 'studio')).id).toBe('first');
   });
 });

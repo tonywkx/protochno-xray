@@ -38,6 +38,13 @@ export function wallHeight(layout: Layout, wall: Wall): number {
   return wall.height ?? wallLevel(layout, wall).height;
 }
 
+/** Стена между двумя узлами в любом направлении. */
+export function findWallBetween(layout: Layout, a: string, b: string): Wall | undefined {
+  return Object.values(layout.walls).find(
+    (wall) => (wall.start === a && wall.end === b) || (wall.start === b && wall.end === a),
+  );
+}
+
 export function roomPolygon(layout: Layout, room: Room): Vertex[] {
   return room.boundary.map((id) => getEntity(layout.vertices, id));
 }

@@ -85,3 +85,25 @@ export function createStudioProject(): Project {
     },
   };
 }
+
+/** Раскладка из узлов и стен на одном этаже — для геометрических тестов. Толщина по умолчанию 200 мм. */
+export function createWallLayout(
+  vertices: Record<string, [x: number, y: number]>,
+  walls: Record<string, [start: string, end: string, thickness?: number]>,
+): Layout {
+  return {
+    levels: { first: { id: 'first', name: '1 этаж', elevation: 0, height: 2700 } },
+    vertices: Object.fromEntries(
+      Object.entries(vertices).map(([id, [x, y]]) => [id, { id, levelId: 'first', x, y }]),
+    ),
+    walls: Object.fromEntries(
+      Object.entries(walls).map(([id, [start, end, thickness = 200]]) => [
+        id,
+        { id, start, end, thickness, loadBearing: false, finishes: {} },
+      ]),
+    ),
+    openings: {},
+    rooms: {},
+    items: {},
+  };
+}

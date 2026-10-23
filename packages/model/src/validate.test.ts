@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getEntity } from './layout';
 import type { Layout } from './schema';
-import { createStudioLayout, createStudioProject } from './test-fixtures';
+import { createStudioLayout, createStudioProject, createWallLayout } from './test-fixtures';
 import { validateLayout, validateProject } from './validate';
 
 /** Проблемы в виде «код сущность» — ожидания короче и читаются глазами. */
@@ -11,7 +11,7 @@ function problemsOf(layout: Layout): string[] {
 
 function addSecondLevel(layout: Layout): void {
   layout.levels.second = { id: 'second', name: '2 этаж', elevation: 3000, height: 2700 };
-  layout.vertices.e = { id: 'e', levelId: 'second', x: 1000, y: 6000 };
+  layout.vertices.e = { id: 'e', levelId: 'second', x: -1000, y: 2000 };
 }
 
 describe('validateLayout', () => {
@@ -168,6 +168,29 @@ describe('validateLayout', () => {
       addSecondLevel(layout);
       getEntity(layout.rooms, 'studio').boundary.push('e');
       expect(problemsOf(layout)).toEqual(['level-mismatch studio']);
+    });
+
+    it('замечает самопересечение контура', () => {
+      const layout = createStudioLayout();
+      getEntity(layout.rooms, 'studio').boundary = ['a', 'b', 'd', 'c'];
+      expect(validateLayout(layout).map((issue) => issue.message)).toEqual([
+        'Контур пересекает сам себя',
+      ]);
+    });
+
+    it('замечает узел, который контур пропускает на своём ребре', () => {
+      const layout = createStudioLayout();
+      layout.vertices.m = { id: 'm', levelId: 'first', x: 3000, y: 0 };
+      expect(problemsOf(layout)).toEqual(['room-skips-vertex studio']);
+    });
+
+    it('замечает комнату уже толщины стен', () => {
+      const layout = createWallLayout(
+        { a: [0, 0], b: [1000, 0], c: [1000, 150], d: [0, 150] },
+        { ab: ['a', 'b'], bc: ['b', 'c'], cd: ['c', 'd'], da: ['d', 'a'] },
+      );
+      layout.rooms.niche = { id: 'niche', kind: 'storage', boundary: ['a', 'b', 'c', 'd'] };
+      expect(problemsOf(layout)).toEqual(['degenerate-room niche']);
     });
 
     it('сообщает о ненайденном узле контура', () => {

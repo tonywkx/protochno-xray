@@ -1,6 +1,14 @@
-import { distance, polygonArea } from './geometry';
+import {
+  cyclicPairs,
+  distance,
+  isInsideSegment,
+  isSelfIntersecting,
+  polygonArea,
+  signedArea,
+} from './geometry';
 import { findEntity, roomPolygon, wallEndpoints, wallHeight, wallLength } from './layout';
-import type { Layout, Opening, Project, Wall } from './schema';
+import { roomInnerPolygon } from './rooms';
+import type { Layout, Opening, Project, Room, Vertex, Wall } from './schema';
 
 // Инварианты, которые не выразить схемой: ссылки между сущностями и геометрия.
 // Проблемы возвращаются списком — редактор показывает их как предупреждения.
@@ -14,7 +22,8 @@ export type IssueCode =
   | 'duplicate-wall'
   | 'opening-out-of-wall'
   | 'openings-overlap'
-  | 'degenerate-room';
+  | 'degenerate-room'
+  | 'room-skips-vertex';
 
 export interface Issue {
   code: IssueCode;
@@ -187,22 +196,54 @@ function rangesIntersect(startA: number, endA: number, startB: number, endB: num
 
 function checkRooms(layout: Layout, report: Report): void {
   for (const room of Object.values(layout.rooms)) {
-    if (!checkVertexRefs(layout, room.id, room.boundary, report)) {
-      continue;
-    }
-    if (new Set(room.boundary).size < room.boundary.length) {
-      report('degenerate-room', room.id, 'Узел контура повторяется');
-      continue;
-    }
-
-    const polygon = roomPolygon(layout, room);
-    if (new Set(polygon.map((vertex) => vertex.levelId)).size > 1) {
-      report('level-mismatch', room.id, 'Узлы контура на разных этажах');
-    }
-    if (polygonArea(polygon) === 0) {
-      report('degenerate-room', room.id, 'Контур нулевой площади');
-    }
+    checkRoom(layout, room, report);
   }
+}
+
+/** Проверки идут от ссылок к геометрии: после первой серьёзной проблемы дальше считать нечего. */
+function checkRoom(layout: Layout, room: Room, report: Report): void {
+  if (!checkVertexRefs(layout, room.id, room.boundary, report)) {
+    return;
+  }
+  if (new Set(room.boundary).size < room.boundary.length) {
+    report('degenerate-room', room.id, 'Узел контура повторяется');
+    return;
+  }
+
+  const polygon = roomPolygon(layout, room);
+  if (new Set(polygon.map((vertex) => vertex.levelId)).size > 1) {
+    report('level-mismatch', room.id, 'Узлы контура на разных этажах');
+    return;
+  }
+  if (isSelfIntersecting(polygon)) {
+    report('degenerate-room', room.id, 'Контур пересекает сам себя');
+    return;
+  }
+  if (polygonArea(polygon) === 0) {
+    report('degenerate-room', room.id, 'Контур нулевой площади');
+    return;
+  }
+
+  for (const vertex of skippedVertices(layout, polygon)) {
+    report('room-skips-vertex', room.id, `Контур пропускает узел ${vertex.id} на своём ребре`);
+  }
+
+  // Участок уже толщины стен выворачивает внутренний контур, и чистая площадь теряет смысл.
+  const inner = roomInnerPolygon(layout, room);
+  if (signedArea(inner) <= 0 || isSelfIntersecting(inner)) {
+    report('degenerate-room', room.id, 'Местами комната уже толщины стен');
+  }
+}
+
+/** Узлы этажа внутри рёбер контура. Контур обязан проходить через них, иначе потеряет стену. */
+function skippedVertices(layout: Layout, polygon: readonly Vertex[]): Vertex[] {
+  const levelId = polygon[0]?.levelId;
+  const levelVertices = Object.values(layout.vertices).filter(
+    (vertex) => vertex.levelId === levelId,
+  );
+  return cyclicPairs(polygon).flatMap(([from, to]) =>
+    levelVertices.filter((vertex) => isInsideSegment(vertex, from, to)),
+  );
 }
 
 function checkItems(layout: Layout, report: Report): void {

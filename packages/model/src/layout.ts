@@ -1,0 +1,48 @@
+import { distance, polygonArea } from './geometry';
+import type { Layout, Level, Room, Vertex, Wall } from './schema';
+
+// Производные величины раскладки. Функции рассчитаны на модель без проблем
+// по validateLayout: битая ссылка здесь — ошибка программы, а не данных.
+
+/** Сущность по id. Ключи из прототипа (`constructor` и т. п.) не находятся. */
+export function findEntity<T>(entities: Readonly<Record<string, T>>, id: string): T | undefined {
+  return Object.hasOwn(entities, id) ? entities[id] : undefined;
+}
+
+/** Сущность по id; бросает исключение, если её нет. */
+export function getEntity<T>(entities: Readonly<Record<string, T>>, id: string): T {
+  const entity = findEntity(entities, id);
+  if (entity === undefined) {
+    throw new Error(`Сущность ${id} не найдена`);
+  }
+  return entity;
+}
+
+export function wallEndpoints(layout: Layout, wall: Wall): [start: Vertex, end: Vertex] {
+  return [getEntity(layout.vertices, wall.start), getEntity(layout.vertices, wall.end)];
+}
+
+/** Длина стены по оси, мм. */
+export function wallLength(layout: Layout, wall: Wall): number {
+  const [start, end] = wallEndpoints(layout, wall);
+  return distance(start, end);
+}
+
+/** Этаж стены — этаж её узлов. */
+export function wallLevel(layout: Layout, wall: Wall): Level {
+  return getEntity(layout.levels, getEntity(layout.vertices, wall.start).levelId);
+}
+
+/** Высота стены, мм. Без своей высоты стена доходит до потолка этажа. */
+export function wallHeight(layout: Layout, wall: Wall): number {
+  return wall.height ?? wallLevel(layout, wall).height;
+}
+
+export function roomPolygon(layout: Layout, room: Room): Vertex[] {
+  return room.boundary.map((id) => getEntity(layout.vertices, id));
+}
+
+/** Площадь комнаты по осям стен, мм². Больше чистой площади на половину толщины стен по периметру. */
+export function roomAxialArea(layout: Layout, room: Room): number {
+  return polygonArea(roomPolygon(layout, room));
+}

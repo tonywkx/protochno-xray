@@ -1,0 +1,87 @@
+import type { Layout, Project } from './schema';
+
+/**
+ * Студия 6 × 4 м по осям стен: окно на южной стене, входная дверь на северной, диван.
+ * Узлы a → b → c → d обходят контур против часовой стрелки.
+ * Каждый вызов возвращает новый объект, поэтому тесты могут его менять.
+ */
+export function createStudioLayout(): Layout {
+  return {
+    levels: {
+      first: { id: 'first', name: '1 этаж', elevation: 0, height: 2700 },
+    },
+    vertices: {
+      a: { id: 'a', levelId: 'first', x: 0, y: 0 },
+      b: { id: 'b', levelId: 'first', x: 6000, y: 0 },
+      c: { id: 'c', levelId: 'first', x: 6000, y: 4000 },
+      d: { id: 'd', levelId: 'first', x: 0, y: 4000 },
+    },
+    walls: {
+      south: { id: 'south', start: 'a', end: 'b', thickness: 200, loadBearing: true, finishes: {} },
+      east: { id: 'east', start: 'b', end: 'c', thickness: 200, loadBearing: true, finishes: {} },
+      north: {
+        id: 'north',
+        start: 'c',
+        end: 'd',
+        thickness: 200,
+        loadBearing: true,
+        finishes: { right: 'paint-white' },
+      },
+      west: { id: 'west', start: 'd', end: 'a', thickness: 200, loadBearing: true, finishes: {} },
+    },
+    openings: {
+      window: {
+        id: 'window',
+        kind: 'window',
+        wallId: 'south',
+        offset: 2000,
+        width: 1500,
+        height: 1500,
+        sill: 900,
+      },
+      entrance: {
+        id: 'entrance',
+        kind: 'door',
+        wallId: 'north',
+        offset: 500,
+        width: 900,
+        height: 2100,
+        sill: 0,
+        hinge: 'start',
+        swing: 'right',
+      },
+    },
+    rooms: {
+      studio: {
+        id: 'studio',
+        kind: 'kitchen-living',
+        boundary: ['a', 'b', 'c', 'd'],
+        floorMaterial: 'oak-laminate',
+      },
+    },
+    items: {
+      sofa: {
+        id: 'sofa',
+        levelId: 'first',
+        catalogId: 'sofa-basic',
+        position: { x: 3000, y: 2000 },
+        elevation: 0,
+        rotation: 0,
+        size: { width: 2000, depth: 900, height: 800 },
+      },
+    },
+  };
+}
+
+export function createStudioProject(): Project {
+  return {
+    schemaVersion: 1,
+    id: 'project',
+    name: 'Студия',
+    site: { complex: 'ЖК Пример', geo: { lat: 56.85, lon: 53.2 }, planNorth: 0 },
+    baseVariantId: 'base',
+    variants: {
+      base: { id: 'base', name: 'Как в планировке', layout: createStudioLayout() },
+    },
+  };
+}

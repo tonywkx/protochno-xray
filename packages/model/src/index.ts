@@ -5,3 +5,5 @@ export * from './walls';
 export * from './rooms';
 export * from './validate';
 export * from './wall-solids';
+export * from './patch';
+export * from './commands';

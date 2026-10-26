@@ -120,7 +120,7 @@
 ## 11. Стек
 
 - **Язык и сборка:** TypeScript 7 (+ TS 6 алиасом для typescript-eslint до выхода 7.1), Vite 8 (Rolldown).
-- **UI:** React 19.2 + React Compiler; MobX или Zustand + паттерн команд для undo/redo.
+- **UI:** React 19.2 + React Compiler; Zustand + команды с патчами по id для undo/redo (ADR 0002).
 - **3D:** three.js WebGPURenderer + TSL (фолбэк на WebGL2), React Three Fiber.
 - **Физика и навигация:** Rapier (WASM), recast-navigation, SunCalc.
 - **Бэкенд:** Node + Hono, очередь задач, Supabase (Postgres, Auth, Storage, Realtime) с размещением в РФ.

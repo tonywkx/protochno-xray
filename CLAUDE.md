@@ -19,15 +19,15 @@
 - Vite 8, React 19 + React Compiler.
 - three.js WebGPURenderer + TSL (с фолбэком на WebGL2), React Three Fiber.
 - Rapier (WASM) — коллизии; recast-navigation — навигация человечка; SunCalc — солнце.
-- Состояние: MobX или Zustand + паттерн команд для undo/redo.
+- Состояние: Zustand; правки — чистые команды с патчами по id, undo/redo по патчам (ADR 0002).
 - Бэкенд: Node + Hono, очередь задач; Supabase (Postgres, Auth, Storage, Realtime) с размещением в РФ.
 - AI-агент и рендеры: Vercel AI SDK 7. On-device ML: Transformers.js v4 (SAM).
 - Позже: Python GPU-воркеры (MapAnything → SpatialLM 1.1, TRELLIS.2), `<model-viewer>`, WebCodecs + Mediabunny.
 
 ## Структура
 
-- `packages/model` — параметрическая модель: zod-схема, инварианты, контуры стен с проёмами и площади комнат. Без зависимостей от UI и среды.
-- `apps/web` — Vite + React + R3F: изометрия, срез стен, toon-материал. Чистая логика сцены (`src/scene/*.ts`) — с тестами.
+- `packages/model` — параметрическая модель: zod-схема, инварианты, контуры стен с проёмами, площади комнат, патчи и команды редактора. Без зависимостей от UI и среды.
+- `apps/web` — Vite + React + R3F: изометрия, срез стен, toon-материал, ручки узлов. `src/editor` — история и стор. Чистая логика (`src/scene/*.ts`, `src/editor/*.ts`) — с тестами.
 - `docs/` — концепция, план (`ROADMAP.md`), процесс (`PROCESS.md`), решения (`adr/`).
 
 ## Команды
@@ -51,4 +51,4 @@
 
 ## Текущий этап
 
-Этап 1, веха A. Сейчас — шаг 5: команды и undo/redo (сначала решить: MobX или Zustand). Весь план и чек-лист — `docs/ROADMAP.md`, после слияния шага отметить его там и здесь.
+Этап 1, веха A. Сейчас — шаг 6: ввод по картинке, ручной путь (подложка, калибровка масштаба, обводка стен и проёмов). Весь план и чек-лист — `docs/ROADMAP.md`, после слияния шага отметить его там и здесь.

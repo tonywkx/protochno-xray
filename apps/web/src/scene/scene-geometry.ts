@@ -16,6 +16,15 @@ export function toScenePosition(point: Point, elevation: number): [number, numbe
   return [toMeters(point.x), toMeters(elevation), -toMeters(point.y)];
 }
 
+/** Точка плана, целые мм, под точкой сцены, м. Обратно к `toScenePosition`, высота отбрасывается. */
+export function toPlanPoint(scenePoint: { x: number; z: number }): Point {
+  // `+ 0` превращает −0 в 0.
+  return {
+    x: Math.round(scenePoint.x / METERS_PER_MILLIMETER) + 0,
+    y: Math.round(-scenePoint.z / METERS_PER_MILLIMETER) + 0,
+  };
+}
+
 /**
  * Призма стены в координатах сцены. `elevation` — отметка пола этажа, мм.
  * Группа 0 у `ExtrudeGeometry` — верх и низ, группа 1 — боковые грани.

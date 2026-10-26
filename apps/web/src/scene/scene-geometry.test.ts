@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { createFloorGeometry, createSolidGeometry, toScenePosition } from './scene-geometry';
+import {
+  createFloorGeometry,
+  createSolidGeometry,
+  toPlanPoint,
+  toScenePosition,
+} from './scene-geometry';
 
 const rectangle = [
   { x: 0, y: -100 },
@@ -11,6 +16,19 @@ const rectangle = [
 describe('toScenePosition', () => {
   it('переводит миллиметры в метры, отметку — в Y, север плана — в −Z', () => {
     expect(toScenePosition({ x: 1000, y: 2000 }, 3000)).toEqual([1, 3, -2]);
+  });
+});
+
+describe('toPlanPoint', () => {
+  it('обращает toScenePosition и округляет до миллиметра', () => {
+    const [x, , z] = toScenePosition({ x: 1250, y: -730 }, 3000);
+    expect(toPlanPoint({ x, z })).toEqual({ x: 1250, y: -730 });
+    expect(toPlanPoint({ x: 1.2346, z: -0.0004 })).toEqual({ x: 1235, y: 0 });
+  });
+
+  it('не возвращает −0', () => {
+    expect(Object.is(toPlanPoint({ x: -0.0001, z: 0.0001 }).x, 0)).toBe(true);
+    expect(Object.is(toPlanPoint({ x: -0.0001, z: 0.0001 }).y, 0)).toBe(true);
   });
 });
 

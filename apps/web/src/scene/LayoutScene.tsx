@@ -1,4 +1,5 @@
 import {
+  distance,
   roomLevel,
   roomPolygon,
   wallFootprints,
@@ -10,8 +11,8 @@ import {
   type Wall,
   type WallFootprint,
 } from '@pps/model';
-import { useEffect, useMemo, useState } from 'react';
-import { Vector3 } from 'three/webgpu';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { type DirectionalLight, Vector3 } from 'three/webgpu';
 import { CUT_WALL_HEIGHT, cutawayWallIds } from './cutaway';
 import { IsometricControls } from './IsometricControls';
 import { finishColor, FLOOR_COLOR, toonMaterial, WALL_COLOR, WALL_TOP_COLOR } from './materials';
@@ -21,6 +22,7 @@ import {
   toMeters,
   toScenePosition,
 } from './scene-geometry';
+import { VertexHandles } from './VertexHandles';
 import { layoutBounds } from './view';
 
 const BACKGROUND_COLOR = '#f3ece2';
@@ -36,40 +38,54 @@ const PLAIN_WALL_MATERIAL = toonMaterial(WALL_COLOR);
 
 interface LayoutSceneProps {
   layout: Layout;
+  /** Перенос узла ручкой. Без него ручек нет: только просмотр. */
+  onVertexMove?: (vertexId: string, to: Point, dragId: string) => void;
 }
 
 /** Раскладка в изометрии: полы комнат и стены с проёмами, передние стены срезаны. */
-export function LayoutScene({ layout }: LayoutSceneProps) {
+export function LayoutScene({ layout, onVertexMove }: LayoutSceneProps) {
   const footprints = useMemo(() => wallFootprints(layout), [layout]);
+  // Кадр — по раскладке при открытии: правки не сдвигают и не сбрасывают вид.
+  const [frame] = useState(() => layoutBounds(layout));
+  const planRadius = Math.max(toMeters(frame.radius), MIN_RADIUS_METERS);
+  const [centerX, , centerZ] = toScenePosition(frame.center, 0);
+  // Тени покрывают текущую раскладку вместе с высотой стен: правки выходят за кадр.
   const bounds = layoutBounds(layout);
-  const planRadius = Math.max(toMeters(bounds.radius), MIN_RADIUS_METERS);
-  // Тени должны покрыть сцену целиком, вместе с высотой стен.
-  const sceneRadius = Math.hypot(planRadius, toMeters(bounds.top));
-  const [centerX, , centerZ] = toScenePosition(bounds.center, 0);
-  const [cutWallIds, setCutWallIds] = useState<ReadonlySet<string>>(() => new Set());
+  const shadowRadius = Math.hypot(
+    Math.max(toMeters(distance(frame.center, bounds.center) + bounds.radius), MIN_RADIUS_METERS),
+    toMeters(bounds.top),
+  );
+  const sun = useRef<DirectionalLight>(null);
+  const [viewDirection, setViewDirection] = useState<Point>();
+  // Срез — производная раскладки и взгляда: правка сразу получает верный срез.
+  // Геометрия стены перестраивается, только когда меняется её флаг `cut`.
+  const cutWallIds = useMemo(
+    () => (viewDirection ? cutawayWallIds(layout, viewDirection) : new Set<string>()),
+    [layout, viewDirection],
+  );
 
-  const handleViewChange = (viewDirection: Point) => {
-    const next = cutawayWallIds(layout, viewDirection);
-    // Пока набор срезанных стен тот же, вращение не перестраивает геометрию.
-    setCutWallIds((previous) => (haveSameIds(previous, next) ? previous : next));
-  };
+  // Проекцию теневой камеры three.js сам считает только при настройке теней.
+  useEffect(() => {
+    sun.current?.shadow.camera.updateProjectionMatrix();
+  }, [shadowRadius]);
 
   return (
     <>
       <color attach="background" args={[BACKGROUND_COLOR]} />
       <hemisphereLight args={[SKY_COLOR, GROUND_COLOR, 1.8]} />
       <directionalLight
-        position={SUN_DIRECTION.clone().multiplyScalar(sceneRadius * 2)}
+        ref={sun}
+        position={SUN_DIRECTION.clone().multiplyScalar(shadowRadius * 2)}
         intensity={2.2}
         castShadow
         shadow-mapSize={[2048, 2048]}
-        shadow-camera-left={-sceneRadius}
-        shadow-camera-right={sceneRadius}
-        shadow-camera-top={sceneRadius}
-        shadow-camera-bottom={-sceneRadius}
+        shadow-camera-left={-shadowRadius}
+        shadow-camera-right={shadowRadius}
+        shadow-camera-top={shadowRadius}
+        shadow-camera-bottom={-shadowRadius}
         shadow-normalBias={0.02}
       />
-      <IsometricControls radius={planRadius} onViewChange={handleViewChange} />
+      <IsometricControls radius={planRadius} onViewChange={setViewDirection} />
 
       {/* Центр раскладки — в начале координат: туда смотрят камера и солнце. */}
       <group position={[-centerX, 0, -centerZ]}>
@@ -90,6 +106,7 @@ export function LayoutScene({ layout }: LayoutSceneProps) {
             )
           );
         })}
+        {onVertexMove && <VertexHandles layout={layout} onMove={onVertexMove} />}
       </group>
     </>
   );
@@ -154,8 +171,4 @@ function RoomFloor({ layout, room }: RoomFloorProps) {
       receiveShadow
     />
   );
-}
-
-function haveSameIds(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
-  return a.size === b.size && [...a].every((id) => b.has(id));
 }

@@ -1,20 +1,52 @@
-import { getEntity } from '@pps/model';
+import { getEntity, moveVertex, type Point } from '@pps/model';
 import { createStudioProject } from '@pps/model/fixtures';
 import { Canvas } from '@react-three/fiber';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { WebGPURenderer } from 'three/webgpu';
+import { useStore } from 'zustand';
+import { historyAction } from './editor/hotkeys';
+import { createEditorStore } from './editor/store';
 import { LayoutScene } from './scene/LayoutScene';
 
 const project = createStudioProject();
-const layout = getEntity(project.variants, project.baseVariantId).layout;
+const editor = createEditorStore(getEntity(project.variants, project.baseVariantId).layout);
 
 // `?webgl` в адресе включает фолбэк, чтобы проверить WebGL 2 в браузере с WebGPU.
 const forceWebGL = new URLSearchParams(window.location.search).has('webgl');
 
 type Backend = 'WebGPU' | 'WebGL 2';
 
+/** Все переносы за одно перетаскивание — один шаг истории. */
+function handleVertexMove(vertexId: string, to: Point, dragId: string) {
+  editor.getState().execute(moveVertex(vertexId, to), { mergeKey: dragId });
+}
+
+function isEditable(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+  );
+}
+
 export function App() {
   const [backend, setBackend] = useState<Backend>();
+  const layout = useStore(editor, (state) => state.layout);
+  const issues = useStore(editor, (state) => state.issues);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const action = historyAction(event);
+      // В поле ввода ⌘Z отменяет набранный текст, а не правку раскладки.
+      if (action && !isEditable(event.target)) {
+        event.preventDefault();
+        editor.getState()[action]();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
 
   return (
     <>
@@ -37,8 +69,15 @@ export function App() {
           return renderer;
         }}
       >
-        <LayoutScene layout={layout} />
+        <LayoutScene layout={layout} onVertexMove={handleVertexMove} />
       </Canvas>
+      {issues.length > 0 && (
+        <ul className="issues">
+          {issues.map(({ code, entityId, message }) => (
+            <li key={`${code}|${entityId}|${message}`}>{message}</li>
+          ))}
+        </ul>
+      )}
       {backend && <div className="backend">{backend}</div>}
     </>
   );

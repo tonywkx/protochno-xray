@@ -38,7 +38,7 @@ export function IsometricControls({ radius, onViewChange }: IsometricControlsPro
   });
 
   useEffect(() => {
-    const { camera, gl, size, invalidate } = getState();
+    const { camera, gl, size, invalidate, set } = getState();
     camera.position.setFromSphericalCoords(CAMERA_DISTANCE, POLAR_ANGLE, INITIAL_AZIMUTH);
     camera.zoom = fitZoom(size, radius);
     camera.updateProjectionMatrix();
@@ -55,8 +55,11 @@ export function IsometricControls({ radius, onViewChange }: IsometricControlsPro
     controls.addEventListener('change', handleChange);
     controls.update();
     handleChange();
+    // Через хранилище R3F ручки узлов отключают камеру, пока их тащат.
+    set({ controls });
 
     return () => {
+      set({ controls: null });
       controls.removeEventListener('change', handleChange);
       controls.dispose();
     };

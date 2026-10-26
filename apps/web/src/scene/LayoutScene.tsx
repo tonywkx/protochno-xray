@@ -1,5 +1,6 @@
 import {
   distance,
+  getEntity,
   roomLevel,
   roomPolygon,
   wallFootprints,
@@ -11,7 +12,7 @@ import {
   type Wall,
   type WallFootprint,
 } from '@pps/model';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { type DirectionalLight, Vector3 } from 'three/webgpu';
 import { CUT_WALL_HEIGHT, cutawayWallIds } from './cutaway';
 import { IsometricControls } from './IsometricControls';
@@ -22,6 +23,7 @@ import {
   toMeters,
   toScenePosition,
 } from './scene-geometry';
+import { UnderlayImage } from './UnderlayImage';
 import { VertexHandles } from './VertexHandles';
 import { layoutBounds } from './view';
 
@@ -40,10 +42,22 @@ interface LayoutSceneProps {
   layout: Layout;
   /** Перенос узла ручкой. Без него ручек нет: только просмотр. */
   onVertexMove?: (vertexId: string, to: Point, dragId: string) => void;
+  /** Вид строго сверху без среза стен. */
+  topDown?: boolean;
+  /** Непрозрачность картинок-подложек, 0 — скрыты. */
+  underlayOpacity?: number;
+  /** Слой инструментов в координатах плана. */
+  children?: ReactNode;
 }
 
 /** Раскладка в изометрии: полы комнат и стены с проёмами, передние стены срезаны. */
-export function LayoutScene({ layout, onVertexMove }: LayoutSceneProps) {
+export function LayoutScene({
+  layout,
+  onVertexMove,
+  topDown = false,
+  underlayOpacity = 1,
+  children,
+}: LayoutSceneProps) {
   const footprints = useMemo(() => wallFootprints(layout), [layout]);
   // Кадр — по раскладке при открытии: правки не сдвигают и не сбрасывают вид.
   const [frame] = useState(() => layoutBounds(layout));
@@ -59,9 +73,10 @@ export function LayoutScene({ layout, onVertexMove }: LayoutSceneProps) {
   const [viewDirection, setViewDirection] = useState<Point>();
   // Срез — производная раскладки и взгляда: правка сразу получает верный срез.
   // Геометрия стены перестраивается, только когда меняется её флаг `cut`.
+  // Сверху стены не загораживают план: срезать нечего.
   const cutWallIds = useMemo(
-    () => (viewDirection ? cutawayWallIds(layout, viewDirection) : new Set<string>()),
-    [layout, viewDirection],
+    () => (viewDirection && !topDown ? cutawayWallIds(layout, viewDirection) : new Set<string>()),
+    [layout, viewDirection, topDown],
   );
 
   // Проекцию теневой камеры three.js сам считает только при настройке теней.
@@ -85,7 +100,7 @@ export function LayoutScene({ layout, onVertexMove }: LayoutSceneProps) {
         shadow-camera-bottom={-shadowRadius}
         shadow-normalBias={0.02}
       />
-      <IsometricControls radius={planRadius} onViewChange={setViewDirection} />
+      <IsometricControls radius={planRadius} topDown={topDown} onViewChange={setViewDirection} />
 
       {/* Центр раскладки — в начале координат: туда смотрят камера и солнце. */}
       <group position={[-centerX, 0, -centerZ]}>
@@ -106,7 +121,17 @@ export function LayoutScene({ layout, onVertexMove }: LayoutSceneProps) {
             )
           );
         })}
+        {underlayOpacity > 0 &&
+          Object.values(layout.underlays).map((underlay) => (
+            <UnderlayImage
+              key={underlay.id}
+              underlay={underlay}
+              elevation={getEntity(layout.levels, underlay.levelId).elevation}
+              opacity={underlayOpacity}
+            />
+          ))}
         {onVertexMove && <VertexHandles layout={layout} onMove={onVertexMove} />}
+        {children}
       </group>
     </>
   );

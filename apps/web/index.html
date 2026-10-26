@@ -38,6 +38,86 @@
         font-size: 13px;
         line-height: 1.4;
       }
+      .toolbar {
+        position: fixed;
+        right: 12px;
+        top: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        max-width: min(480px, calc(100% - 24px));
+        padding: 10px 12px;
+        border-radius: 8px;
+        background: #fffaf2e6;
+        color: #4d413a;
+        font-size: 13px;
+      }
+      .toolbar-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin: 0;
+      }
+      .toolbar button,
+      .toolbar .button,
+      .toolbar select,
+      .toolbar input[type='number'] {
+        min-height: 32px;
+        padding: 0 10px;
+        border: 1px solid #d8c9b4;
+        border-radius: 6px;
+        background: #fffdf9;
+        color: inherit;
+        font: inherit;
+      }
+      .toolbar .button {
+        display: inline-flex;
+        align-items: center;
+        cursor: pointer;
+      }
+      .toolbar input[type='number'] {
+        width: 7em;
+      }
+      .toolbar button[aria-pressed='true'] {
+        border-color: #b55a37;
+        background: #d9734e;
+        color: #fff;
+      }
+      .toolbar button:disabled {
+        opacity: 0.45;
+      }
+      .segmented {
+        display: inline-flex;
+        gap: 0;
+      }
+      .segmented button {
+        border-radius: 0;
+      }
+      .segmented button + button {
+        margin-left: -1px;
+      }
+      .segmented button:first-child {
+        border-radius: 6px 0 0 6px;
+      }
+      .segmented button:last-child {
+        border-radius: 0 6px 6px 0;
+      }
+      .toolbar-hint {
+        margin: 0;
+        color: #6b5d50;
+        line-height: 1.4;
+      }
+      @media (max-width: 760px) {
+        .toolbar {
+          left: 12px;
+          max-width: none;
+        }
+        .issues {
+          top: auto;
+          bottom: 44px;
+        }
+      }
     </style>
   </head>
   <body>

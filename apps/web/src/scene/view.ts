@@ -1,6 +1,9 @@
-import { normalize, type Layout, type Point } from '@pps/model';
+import { normalize, underlayRect, type Layout, type Point } from '@pps/model';
 
-/** Охват раскладки, мм: центр и радиус описанной окружности на плане, верх самого высокого этажа. */
+/**
+ * Охват раскладки, мм: центр и радиус описанной окружности вокруг узлов и подложек на плане,
+ * верх самого высокого этажа.
+ */
 export interface LayoutBounds {
   center: Point;
   radius: number;
@@ -11,16 +14,22 @@ export interface LayoutBounds {
 const FIT_FILL = 0.85;
 
 export function layoutBounds(layout: Layout): LayoutBounds {
-  const vertices = Object.values(layout.vertices);
+  const points: Point[] = [
+    ...Object.values(layout.vertices),
+    ...Object.values(layout.underlays).flatMap((underlay) => {
+      const { min, max } = underlayRect(underlay);
+      return [min, max];
+    }),
+  ];
   const top = Math.max(
     0,
     ...Object.values(layout.levels).map((level) => level.elevation + level.height),
   );
-  if (vertices.length === 0) {
+  if (points.length === 0) {
     return { center: { x: 0, y: 0 }, radius: 0, top };
   }
-  const xs = vertices.map(({ x }) => x);
-  const ys = vertices.map(({ y }) => y);
+  const xs = points.map(({ x }) => x);
+  const ys = points.map(({ y }) => y);
   const [minX, maxX, minY, maxY] = [
     Math.min(...xs),
     Math.max(...xs),

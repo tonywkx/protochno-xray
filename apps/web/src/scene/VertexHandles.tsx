@@ -8,9 +8,11 @@ import { toMeters, toPlanPoint, toScenePosition } from './scene-geometry';
 /** Радиус ручки, м. */
 const HANDLE_RADIUS = 0.12;
 const UP = new Vector3(0, 1, 0);
-// Узел почти всегда внутри стены, поэтому ручка рисуется поверх всего.
+// Узел почти всегда внутри стены, поэтому ручка рисуется поверх всего. Прозрачная
+// очередь рисуется после непрозрачной: иначе ручку закроет полупрозрачная подложка.
 const HANDLE_MATERIAL = new MeshBasicNodeMaterial({
   color: '#d9734e',
+  transparent: true,
   depthTest: false,
   depthWrite: false,
 });

@@ -1,12 +1,25 @@
-import { getEntity, moveVertex, type Point } from '@pps/model';
+import {
+  calibrateUnderlay,
+  CommandError,
+  getEntity,
+  moveVertex,
+  type Command,
+  type Layout,
+  type Point,
+} from '@pps/model';
 import { createStudioProject } from '@pps/model/fixtures';
 import { Canvas } from '@react-three/fiber';
 import { useEffect, useState } from 'react';
 import { WebGPURenderer } from 'three/webgpu';
 import { useStore } from 'zustand';
 import { historyAction } from './editor/hotkeys';
-import { createEditorStore } from './editor/store';
+import { addImage, releaseImagesExcept } from './editor/images';
+import { createPlanLayout } from './editor/new-plan';
+import type { OpeningKind } from './editor/opening-draft';
+import { browserContext, createEditorStore } from './editor/store';
 import { LayoutScene } from './scene/LayoutScene';
+import { Tracer, type TraceTool } from './scene/Tracer';
+import { Toolbar, type Tool } from './ui/Toolbar';
 
 const project = createStudioProject();
 const editor = createEditorStore(getEntity(project.variants, project.baseVariantId).layout);
@@ -28,10 +41,42 @@ function isEditable(target: EventTarget | null): boolean {
   );
 }
 
+/** Этаж, который обводим: этаж подложки, а без неё — самый нижний. */
+function tracedLevel(layout: Layout) {
+  const underlay = Object.values(layout.underlays)[0];
+  if (underlay) {
+    return getEntity(layout.levels, underlay.levelId);
+  }
+  return Object.values(layout.levels).toSorted((a, b) => a.elevation - b.elevation)[0];
+}
+
 export function App() {
   const [backend, setBackend] = useState<Backend>();
   const layout = useStore(editor, (state) => state.layout);
   const issues = useStore(editor, (state) => state.issues);
+  const [tool, setTool] = useState<Tool>('select');
+  const [thickness, setThickness] = useState(200);
+  const [loadBearing, setLoadBearing] = useState(false);
+  const [openingKind, setOpeningKind] = useState<OpeningKind>('door');
+  const [topDown, setTopDown] = useState(false);
+  const [opacity, setOpacity] = useState(0.6);
+  /** Номер плана: новый план по картинке пересоздаёт сцену, и камера берёт новый кадр. */
+  const [planNumber, setPlanNumber] = useState(0);
+  const [measured, setMeasured] = useState<readonly [Point, Point]>();
+  /** Номер шага истории для инструмента: отмена и повтор сбрасывают начатую обводку. */
+  const [historyStep, setHistoryStep] = useState(0);
+  const [message, setMessage] = useState<string>();
+
+  const level = tracedLevel(layout);
+  const underlay = Object.values(layout.underlays).find(({ levelId }) => levelId === level?.id);
+  const traceTool: TraceTool | undefined =
+    tool === 'walls'
+      ? { kind: 'walls', thickness, loadBearing }
+      : tool === 'opening'
+        ? { kind: 'opening', openingKind }
+        : tool === 'calibrate' && underlay
+          ? { kind: 'calibrate' }
+          : undefined;
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -40,6 +85,7 @@ export function App() {
       if (action && !isEditable(event.target)) {
         event.preventDefault();
         editor.getState()[action]();
+        setHistoryStep((step) => step + 1);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -47,6 +93,53 @@ export function App() {
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, []);
+
+  const changeTool = (next: Tool) => {
+    setTool(next);
+    setMeasured(undefined);
+    setMessage(undefined);
+  };
+
+  /** Выполняет правку; отказ команды показывает подсказкой. */
+  const execute = (command: Command): boolean => {
+    try {
+      editor.getState().execute(command);
+      setMessage(undefined);
+      return true;
+    } catch (error) {
+      if (error instanceof CommandError) {
+        setMessage(error.message);
+        return false;
+      }
+      throw error;
+    }
+  };
+
+  const openImage = async (file: File) => {
+    if (
+      editor.getState().past.length > 0 &&
+      !window.confirm('Начать новый план по картинке? Текущие правки пропадут.')
+    ) {
+      return;
+    }
+    try {
+      const image = await addImage(file, browserContext.newId());
+      editor.getState().load(createPlanLayout(image, browserContext));
+      releaseImagesExcept(image.id);
+    } catch {
+      setMessage('Не получилось открыть картинку');
+      return;
+    }
+    setPlanNumber((number) => number + 1);
+    setTopDown(true);
+    changeTool('calibrate');
+  };
+
+  const calibrate = (length: number) => {
+    if (underlay && measured && execute(calibrateUnderlay(underlay.id, ...measured, length))) {
+      changeTool('walls');
+    }
+  };
 
   return (
     <>
@@ -69,12 +162,58 @@ export function App() {
           return renderer;
         }}
       >
-        <LayoutScene layout={layout} onVertexMove={handleVertexMove} />
+        <LayoutScene
+          key={planNumber}
+          layout={layout}
+          onVertexMove={tool === 'select' ? handleVertexMove : undefined}
+          topDown={topDown}
+          underlayOpacity={opacity}
+        >
+          {traceTool && level && (
+            <Tracer
+              // Смена инструмента, отмена и повтор сбрасывают начатую обводку:
+              // точки цепочки могли пропасть из раскладки.
+              key={`${traceTool.kind}:${String(historyStep)}`}
+              layout={layout}
+              levelId={level.id}
+              elevation={level.elevation}
+              tool={traceTool}
+              measured={measured}
+              onCommand={execute}
+              onMeasure={(a, b) => {
+                setMeasured([a, b]);
+                setMessage(undefined);
+              }}
+              onMiss={setMessage}
+            />
+          )}
+        </LayoutScene>
       </Canvas>
+      <Toolbar
+        tool={tool}
+        onToolChange={changeTool}
+        canCalibrate={underlay !== undefined}
+        thickness={thickness}
+        onThicknessChange={setThickness}
+        loadBearing={loadBearing}
+        onLoadBearingChange={setLoadBearing}
+        openingKind={openingKind}
+        onOpeningKindChange={setOpeningKind}
+        topDown={topDown}
+        onTopDownChange={setTopDown}
+        opacity={underlay ? opacity : undefined}
+        onOpacityChange={setOpacity}
+        measuring={measured !== undefined}
+        onCalibrate={calibrate}
+        onImage={(file) => {
+          void openImage(file);
+        }}
+        message={message}
+      />
       {issues.length > 0 && (
         <ul className="issues">
-          {issues.map(({ code, entityId, message }) => (
-            <li key={`${code}|${entityId}|${message}`}>{message}</li>
+          {issues.map(({ code, entityId, message: text }) => (
+            <li key={`${code}|${entityId}|${text}`}>{text}</li>
           ))}
         </ul>
       )}

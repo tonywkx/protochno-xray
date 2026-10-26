@@ -13,6 +13,23 @@ describe('layoutBounds', () => {
     });
   });
 
+  it('учитывает подложку: картинка шире стен', () => {
+    const layout = createStudioLayout();
+    layout.underlays.plan = {
+      id: 'plan',
+      levelId: 'first',
+      image: 'image',
+      width: 1000,
+      height: 500,
+      origin: { x: -2000, y: 4000 },
+      scale: 10,
+    };
+    expect(layoutBounds(layout)).toMatchObject({
+      center: { x: 3000, y: 1500 },
+      radius: Math.hypot(10_000, 5000) / 2,
+    });
+  });
+
   it('у раскладки без узлов нулевой радиус', () => {
     expect(layoutBounds(createWallLayout({}, {}))).toEqual({
       center: { x: 0, y: 0 },

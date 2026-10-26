@@ -1,5 +1,5 @@
 import { addWall, CommandError, moveVertex } from '@pps/model';
-import { createStudioLayout } from '@pps/model/fixtures';
+import { createStudioLayout, createWallLayout } from '@pps/model/fixtures';
 import { describe, expect, it } from 'vitest';
 import { createEditorStore } from './store';
 
@@ -22,6 +22,18 @@ describe('стор редактора', () => {
 
     store.getState().redo();
     expect(codes(store)).toContain('opening-out-of-wall');
+  });
+
+  it('открывает другую раскладку с чистой историей', () => {
+    const store = createEditorStore(createStudioLayout());
+    store.getState().execute(moveVertex('b', { x: 3000, y: 0 }));
+
+    const layout = createWallLayout({ a: [0, 0] }, {});
+    store.getState().load(layout);
+    expect(store.getState()).toMatchObject({ layout, past: [], future: [], issues: [] });
+
+    store.getState().undo();
+    expect(store.getState().layout).toBe(layout);
   });
 
   it('берёт новые id из контекста', () => {

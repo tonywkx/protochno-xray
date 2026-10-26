@@ -48,6 +48,21 @@ describe('ProjectSchema', () => {
     expect(result.success).toBe(false);
   });
 
+  it('отклоняет подложку с нулевым масштабом', () => {
+    const result = parseChanged((project) => {
+      baseLayout(project).underlays.plan = {
+        id: 'plan',
+        levelId: 'first',
+        image: 'image',
+        width: 1200,
+        height: 800,
+        origin: { x: 0, y: 4000 },
+        scale: 0,
+      };
+    });
+    expect(result.success).toBe(false);
+  });
+
   it('отклоняет неизвестные поля, чтобы опечатка не терялась молча', () => {
     const result = parseChanged((project) => {
       Object.assign(getEntity(baseLayout(project).walls, 'south'), { heigth: 1200 });

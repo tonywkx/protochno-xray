@@ -34,6 +34,20 @@ describe('validateLayout', () => {
       expect(problemsOf(layout)).toEqual(['missing-reference east', 'missing-reference sofa']);
     });
 
+    it('сообщает о подложке на несуществующем этаже', () => {
+      const layout = createStudioLayout();
+      layout.underlays.plan = {
+        id: 'plan',
+        levelId: 'attic',
+        image: 'image',
+        width: 1200,
+        height: 800,
+        origin: { x: 0, y: 4000 },
+        scale: 5,
+      };
+      expect(problemsOf(layout)).toEqual(['missing-reference plan']);
+    });
+
     it('сообщает о проёме на несуществующей стене', () => {
       const layout = createStudioLayout();
       getEntity(layout.openings, 'window').wallId = 'ghost';

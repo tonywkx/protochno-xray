@@ -1,16 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
   addWall,
+  calibrateUnderlay,
   CommandError,
   moveVertex,
   placeOpening,
+  placeUnderlay,
   splitWall,
   type Command,
   type CommandContext,
+  type UnderlayDraft,
 } from './commands';
 import { getEntity, roomAxialArea, wallLength } from './layout';
 import { applyPatch, invertPatch } from './patch';
-import type { Layout } from './schema';
+import type { Layout, Underlay } from './schema';
 import { createStudioLayout, createWallLayout } from './test-fixtures';
 import { validateLayout } from './validate';
 
@@ -140,6 +143,51 @@ describe('addWall', () => {
   });
 });
 
+describe('addWall с концами на стенах', () => {
+  const params = { levelId: 'first', thickness: 100, loadBearing: false };
+
+  it('делит стены под концами: перегородка поперёк студии', () => {
+    const next = run(
+      createStudioLayout(),
+      addWall({
+        ...params,
+        start: { wallId: 'south', offset: 1000 },
+        end: { wallId: 'north', offset: 5000 },
+      }),
+    );
+
+    expect(next.vertices.n1).toMatchObject({ x: 1000, y: 0 });
+    expect(next.vertices.n3).toMatchObject({ x: 1000, y: 4000 });
+    expect(next.walls.n5).toMatchObject({ start: 'n1', end: 'n3' });
+    expect(getEntity(next.walls, 'south').end).toBe('n1');
+    expect(getEntity(next.rooms, 'studio').boundary).toEqual(['a', 'n1', 'b', 'c', 'n3', 'd']);
+    expect(codes(next)).toEqual([]);
+  });
+
+  it('соединяет точку на стене с новой точкой', () => {
+    const next = run(
+      createStudioLayout(),
+      addWall({ ...params, start: { wallId: 'east', offset: 2000 }, end: { x: 8000, y: 2000 } }),
+    );
+    expect(next.walls.n3).toMatchObject({ start: 'n1', end: 'n4' });
+    expect(next.vertices.n4).toMatchObject({ x: 8000, y: 2000 });
+  });
+
+  it.each([
+    [
+      'оба конца на одной стене',
+      { wallId: 'south', offset: 1000 },
+      { wallId: 'south', offset: 4000 },
+    ],
+    ['деление сквозь проём', { wallId: 'south', offset: 2500 }, 'c'],
+    ['точка за краем стены', { wallId: 'south', offset: 6000 }, 'c'],
+  ])('отказывает: %s', (_, start, end) => {
+    expect(() => addWall({ ...params, start, end })(createStudioLayout(), sequentialIds())).toThrow(
+      CommandError,
+    );
+  });
+});
+
 describe('splitWall', () => {
   it('делит стену узлом и вставляет его в контур комнаты', () => {
     const next = run(createStudioLayout(), splitWall('south', 1000));
@@ -248,5 +296,126 @@ describe('placeOpening', () => {
     ['отрицательный отступ', { ...door, offset: -1 }],
   ])('отказывает: %s', (_, draft) => {
     expect(() => placeOpening(draft)(createStudioLayout(), sequentialIds())).toThrow(CommandError);
+  });
+});
+
+/** Картинка 1200 × 800 пикселей по 5 мм: верхний левый угол в северо-западном углу студии. */
+const PLAN_DRAFT: UnderlayDraft = {
+  levelId: 'first',
+  image: 'image',
+  width: 1200,
+  height: 800,
+  origin: { x: 0, y: 4000 },
+  scale: 5,
+};
+
+function planUnderlay(changes: Partial<Underlay> = {}): Underlay {
+  return { id: 'plan', ...PLAN_DRAFT, ...changes };
+}
+
+function studioWithUnderlay(): Layout {
+  const layout = createStudioLayout();
+  layout.underlays.plan = planUnderlay();
+  return layout;
+}
+
+describe('placeUnderlay', () => {
+  const draft = PLAN_DRAFT;
+
+  it('кладёт картинку под этаж', () => {
+    const next = run(createStudioLayout(), placeUnderlay(draft));
+    expect(next.underlays).toEqual({ n1: { ...draft, id: 'n1' } });
+    expect(codes(next)).toEqual([]);
+  });
+
+  it('заменяет прежнюю подложку этажа и не трогает подложки других этажей', () => {
+    const layout = studioWithUnderlay();
+    layout.levels.second = { id: 'second', name: '2 этаж', elevation: 3000, height: 2700 };
+    layout.underlays.upstairs = planUnderlay({ id: 'upstairs', levelId: 'second' });
+
+    const next = run(layout, placeUnderlay({ ...draft, image: 'other' }));
+    expect(Object.keys(next.underlays)).toEqual(['upstairs', 'n1']);
+    expect(next.underlays.n1).toMatchObject({ image: 'other' });
+  });
+
+  it.each([
+    ['несуществующий этаж', { ...draft, levelId: 'missing' }],
+    ['нулевой масштаб', { ...draft, scale: 0 }],
+    ['дробная ширина картинки', { ...draft, width: 10.5 }],
+  ])('отказывает: %s', (_, underlayDraft) => {
+    expect(() => placeUnderlay(underlayDraft)(createStudioLayout(), sequentialIds())).toThrow(
+      CommandError,
+    );
+  });
+});
+
+describe('calibrateUnderlay', () => {
+  it('растягивает подложку и обводку её этажа вокруг угла картинки', () => {
+    // Южная стена по картинке 6 м, а подписано 3 м: всё вдвое меньше.
+    const next = run(
+      studioWithUnderlay(),
+      calibrateUnderlay('plan', { x: 0, y: 0 }, { x: 6000, y: 0 }, 3000),
+    );
+
+    expect(getEntity(next.underlays, 'plan').scale).toBe(2.5);
+    expect(next.vertices).toMatchObject({
+      a: { x: 0, y: 2000 },
+      b: { x: 3000, y: 2000 },
+      c: { x: 3000, y: 4000 },
+      d: { x: 0, y: 4000 },
+    });
+    expect(wallLength(next, getEntity(next.walls, 'south'))).toBe(3000);
+    expect(getEntity(next.walls, 'south').thickness).toBe(200);
+    expect(next.openings.window).toMatchObject({ offset: 1000, width: 750 });
+    expect(next.openings.entrance).toMatchObject({ offset: 250, width: 450 });
+    expect(next.items.sofa).toMatchObject({
+      position: { x: 1500, y: 3000 },
+      size: { width: 2000 },
+    });
+    expect(codes(next)).toEqual([]);
+  });
+
+  it('не выпускает проём у края наклонной стены за стену после округления', () => {
+    // Узел b после растяжения в 0,7 раза округляется, и стена укорачивается до 3544,7 мм,
+    // а край проёма без ограничения попал бы на 3545 мм.
+    const layout = createWallLayout({ a: [0, 0], b: [3001, 4079] }, { slope: ['a', 'b'] });
+    layout.openings.flush = {
+      id: 'flush',
+      kind: 'passage',
+      wallId: 'slope',
+      offset: 4000,
+      width: 1064,
+      height: 2100,
+      sill: 0,
+    };
+    layout.underlays.plan = planUnderlay({ origin: { x: 0, y: 0 } });
+    expect(codes(layout)).toEqual([]);
+
+    const next = run(layout, calibrateUnderlay('plan', { x: 0, y: 0 }, { x: 0, y: 1000 }, 700));
+    expect(codes(next)).toEqual([]);
+  });
+
+  it('не трогает другие этажи', () => {
+    const layout = studioWithUnderlay();
+    layout.levels.second = { id: 'second', name: '2 этаж', elevation: 3000, height: 2700 };
+    layout.vertices.up = { id: 'up', levelId: 'second', x: 6000, y: 0 };
+
+    const next = run(layout, calibrateUnderlay('plan', { x: 0, y: 0 }, { x: 6000, y: 0 }, 3000));
+    expect(next.vertices.up).toBe(layout.vertices.up);
+  });
+
+  it('возвращает пустой патч, если масштаб уже верный', () => {
+    const command = calibrateUnderlay('plan', { x: 0, y: 0 }, { x: 0, y: 4000 }, 4000);
+    expect(command(studioWithUnderlay(), sequentialIds())).toEqual([]);
+  });
+
+  it.each([
+    ['совпадающие концы', 'plan', { x: 100, y: 100 }, 1000],
+    ['нулевая длина', 'plan', { x: 6000, y: 0 }, 0],
+    ['дробная длина', 'plan', { x: 6000, y: 0 }, 2999.5],
+    ['несуществующая подложка', 'missing', { x: 6000, y: 0 }, 3000],
+  ])('отказывает: %s', (_, underlayId, b, length) => {
+    const command = calibrateUnderlay(underlayId, { x: 100, y: 100 }, b, length);
+    expect(() => command(studioWithUnderlay(), sequentialIds())).toThrow(CommandError);
   });
 });

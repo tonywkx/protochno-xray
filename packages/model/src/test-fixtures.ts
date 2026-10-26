@@ -70,6 +70,7 @@ export function createStudioLayout(): Layout {
         size: { width: 2000, depth: 900, height: 800 },
       },
     },
+    underlays: {},
   };
 }
 
@@ -105,5 +106,6 @@ export function createWallLayout(
     openings: {},
     rooms: {},
     items: {},
+    underlays: {},
   };
 }

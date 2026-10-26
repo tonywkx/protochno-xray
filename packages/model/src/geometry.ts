@@ -55,6 +55,19 @@ export function distance(a: Point, b: Point): number {
   return Math.hypot(b.x - a.x, b.y - a.y);
 }
 
+/** Целые мм. `+ 0` превращает −0 в 0: иначе узел в (−0, 0) не равен (0, 0) при сравнении снимков. */
+export function roundMillimeters(value: number): number {
+  return Math.round(value) + 0;
+}
+
+export function roundPoint({ x, y }: Point): Point {
+  return { x: roundMillimeters(x), y: roundMillimeters(y) };
+}
+
+export function isSamePoint(a: Point, b: Point): boolean {
+  return a.x === b.x && a.y === b.y;
+}
+
 /** Пары соседних элементов по кругу: последний с первым, первый со вторым и так далее. */
 export function cyclicPairs<T>(items: readonly T[]): [T, T][] {
   const pairs: [T, T][] = [];
@@ -168,10 +181,6 @@ export function isSelfIntersecting(polygon: readonly Point[]): boolean {
 /** С какой стороны от прямой `ab` лежит `c`: 1 — слева, −1 — справа, 0 — на прямой. */
 function orientation(a: Point, b: Point, c: Point): number {
   return Math.sign(cross(subtract(b, a), subtract(c, a)));
-}
-
-function isSamePoint(a: Point, b: Point): boolean {
-  return a.x === b.x && a.y === b.y;
 }
 
 /** Лежит ли точка в прямоугольнике, натянутом на отрезок. Для точек на его прямой — на отрезке. */

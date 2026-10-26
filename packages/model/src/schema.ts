@@ -123,6 +123,25 @@ export const ItemSchema = z.strictObject({
   }),
 });
 
+/**
+ * Картинка планировки под этажом для обводки (ADR 0003). Пиксель `(px, py)` картинки
+ * лежит в точке плана `(origin.x + px · scale, origin.y − py · scale)`: ось Y картинки смотрит вниз.
+ */
+export const UnderlaySchema = z.strictObject({
+  id: Id,
+  levelId: Id,
+  /** Id файла картинки в хранилище проекта. */
+  image: Id,
+  /** Ширина картинки, пиксели. */
+  width: z.int().positive(),
+  /** Высота картинки, пиксели. */
+  height: z.int().positive(),
+  /** Точка плана под верхним левым углом картинки. */
+  origin: PointSchema,
+  /** Миллиметров плана в пикселе картинки. */
+  scale: z.number().positive(),
+});
+
 export const LayoutSchema = z.strictObject({
   levels: z.record(Id, LevelSchema),
   vertices: z.record(Id, VertexSchema),
@@ -130,6 +149,7 @@ export const LayoutSchema = z.strictObject({
   openings: z.record(Id, OpeningSchema),
   rooms: z.record(Id, RoomSchema),
   items: z.record(Id, ItemSchema),
+  underlays: z.record(Id, UnderlaySchema),
 });
 
 export const VariantSchema = z.strictObject({
@@ -171,6 +191,7 @@ export type Opening = z.infer<typeof OpeningSchema>;
 export type RoomKind = z.infer<typeof RoomKindSchema>;
 export type Room = z.infer<typeof RoomSchema>;
 export type Item = z.infer<typeof ItemSchema>;
+export type Underlay = z.infer<typeof UnderlaySchema>;
 export type Layout = z.infer<typeof LayoutSchema>;
 export type Variant = z.infer<typeof VariantSchema>;
 export type Site = z.infer<typeof SiteSchema>;

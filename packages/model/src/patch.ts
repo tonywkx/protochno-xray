@@ -30,6 +30,10 @@ export function changed<C extends Collection>(
   return { collection, id: before.id, before, after } as EntityChange;
 }
 
+export function removed<C extends Collection>(collection: C, entity: EntityOf<C>): EntityChange {
+  return { collection, id: entity.id, before: entity, after: undefined } as EntityChange;
+}
+
 /** Новая раскладка с изменениями патча. Изменения применяются по порядку. */
 export function applyPatch(layout: Layout, patch: Patch): Layout {
   if (patch.length === 0) {

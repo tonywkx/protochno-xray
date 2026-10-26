@@ -71,6 +71,7 @@ export function validateLayout(layout: Layout): Issue[] {
   checkOpenings(layout, report);
   checkRooms(layout, report);
   checkItems(layout, report);
+  checkUnderlays(layout, report);
 
   return issues;
 }
@@ -83,6 +84,7 @@ function checkKeys(layout: Layout, report: Report): void {
     layout.openings,
     layout.rooms,
     layout.items,
+    layout.underlays,
   ];
   for (const entities of collections) {
     for (const [key, entity] of Object.entries(entities)) {
@@ -249,6 +251,12 @@ function skippedVertices(layout: Layout, polygon: readonly Vertex[]): Vertex[] {
 function checkItems(layout: Layout, report: Report): void {
   for (const item of Object.values(layout.items)) {
     checkLevelRef(layout, item.id, item.levelId, report);
+  }
+}
+
+function checkUnderlays(layout: Layout, report: Report): void {
+  for (const underlay of Object.values(layout.underlays)) {
+    checkLevelRef(layout, underlay.id, underlay.levelId, report);
   }
 }
 

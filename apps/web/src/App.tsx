@@ -15,24 +15,47 @@ import {
   type Layout,
   type Point,
 } from '@pps/model';
-import { createStudioProject } from '@pps/model/fixtures';
 import { Canvas } from '@react-three/fiber';
 import { useEffect, useState } from 'react';
 import { WebGPURenderer } from 'three/webgpu';
 import { useStore } from 'zustand';
 import { historyAction } from './editor/hotkeys';
-import { addImage, releaseImagesExcept } from './editor/images';
-import { createPlanLayout } from './editor/new-plan';
+import { measureImage, showImages } from './editor/images';
 import type { OpeningKind } from './editor/opening-draft';
+import { baseLayout, createDemoProject, nameFromFile } from './editor/project';
 import { roomTitle } from './editor/rooms';
 import { browserContext, createEditorStore } from './editor/store';
 import { LayoutScene } from './scene/LayoutScene';
 import { Tracer, type TraceTool } from './scene/Tracer';
+import { openDatabase } from './storage/db';
+import { ProjectFileError, projectFileName } from './storage/project-file';
+import { createWorkspace } from './storage/workspace';
+import { ProjectPanel } from './ui/ProjectPanel';
 import { RoomsPanel } from './ui/RoomsPanel';
 import { Toolbar, type Tool } from './ui/Toolbar';
 
-const project = createStudioProject();
-const editor = createEditorStore(getEntity(project.variants, project.baseVariantId).layout);
+let persistenceRequested = false;
+
+/** Просит браузер не стирать базу при нехватке места. Firefox спрашивает человека, поэтому один раз. */
+function requestPersistence() {
+  // Вне безопасного контекста, например по http с телефона в локальной сети, StorageManager нет.
+  if (!persistenceRequested && 'storage' in navigator) {
+    persistenceRequested = true;
+    navigator.storage.persist().catch(() => undefined);
+  }
+}
+
+const demo = createDemoProject(browserContext);
+const editor = createEditorStore(baseLayout(demo));
+const workspace = createWorkspace({
+  project: demo,
+  editor,
+  database: openDatabase(),
+  images: { measure: measureImage, show: showImages },
+  context: browserContext,
+  persist: requestPersistence,
+});
+void workspace.getState().start();
 
 // `?webgl` в адресе включает фолбэк, чтобы проверить WebGL 2 в браузере с WebGPU.
 const forceWebGL = new URLSearchParams(window.location.search).has('webgl');
@@ -42,6 +65,19 @@ type Backend = 'WebGPU' | 'WebGL 2';
 /** Все переносы за одно перетаскивание — один шаг истории. */
 function handleVertexMove(vertexId: string, to: Point, dragId: string) {
   editor.getState().execute(moveVertex(vertexId, to), { mergeKey: dragId });
+}
+
+/** Отдаёт файл на скачивание. */
+function download(file: Blob, name: string) {
+  const url = URL.createObjectURL(file);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  // Сразу освобождать нельзя: Safari ещё не начал скачивание.
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 60_000);
 }
 
 function isEditable(target: EventTarget | null): boolean {
@@ -64,14 +100,17 @@ export function App() {
   const [backend, setBackend] = useState<Backend>();
   const layout = useStore(editor, (state) => state.layout);
   const issues = useStore(editor, (state) => state.issues);
+  const project = useStore(workspace, (state) => state.project);
+  const saved = useStore(workspace, (state) => state.saved);
+  const saveStatus = useStore(workspace, (state) => state.status);
+  /** Номер открытия: другой проект пересоздаёт сцену, и камера берёт новый кадр. */
+  const opened = useStore(workspace, (state) => state.opened);
   const [tool, setTool] = useState<Tool>('select');
   const [thickness, setThickness] = useState(200);
   const [loadBearing, setLoadBearing] = useState(false);
   const [openingKind, setOpeningKind] = useState<OpeningKind>('door');
   const [topDown, setTopDown] = useState(false);
   const [opacity, setOpacity] = useState(0.6);
-  /** Номер плана: новый план по картинке пересоздаёт сцену, и камера берёт новый кадр. */
-  const [planNumber, setPlanNumber] = useState(0);
   const [measured, setMeasured] = useState<readonly [Point, Point]>();
   /** Номер шага истории для инструмента: отмена и повтор сбрасывают начатую обводку. */
   const [historyStep, setHistoryStep] = useState(0);
@@ -104,9 +143,17 @@ export function App() {
         setHistoryStep((step) => step + 1);
       }
     };
+    // Вкладку прячут или закрывают: отложенная запись уходит сразу.
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        void workspace.getState().flush();
+      }
+    };
     window.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
 
@@ -131,24 +178,72 @@ export function App() {
     }
   };
 
+  /** Прежний проект остаётся в браузере. Если его записать не удалось, уйти с него — потерять правки. */
+  const confirmLeave = () =>
+    workspace.getState().status.kind !== 'error' ||
+    window.confirm('Текущий проект не сохранён в браузере, правки пропадут. Всё равно продолжить?');
+
   const openImage = async (file: File) => {
-    if (
-      editor.getState().past.length > 0 &&
-      !window.confirm('Начать новый план по картинке? Текущие правки пропадут.')
-    ) {
+    if (!confirmLeave()) {
       return;
     }
     try {
-      const image = await addImage(file, browserContext.newId());
-      editor.getState().load(createPlanLayout(image, browserContext));
-      releaseImagesExcept(image.id);
+      await workspace.getState().newPlan(file, nameFromFile(file.name));
     } catch {
       setMessage('Не получилось открыть картинку');
       return;
     }
-    setPlanNumber((number) => number + 1);
     setTopDown(true);
     changeTool('calibrate');
+  };
+
+  const openProject = async (id: string) => {
+    if (!confirmLeave()) {
+      return;
+    }
+    await workspace.getState().open(id);
+    changeTool('select');
+  };
+
+  const importProject = async (file: File) => {
+    if (!confirmLeave()) {
+      return;
+    }
+    try {
+      const imported = await workspace
+        .getState()
+        .importFile(file, (name) =>
+          window.confirm(`Проект «${name}» уже есть в браузере. Заменить его версией из файла?`),
+        );
+      if (imported) {
+        changeTool('select');
+      }
+    } catch (error) {
+      setMessage(
+        error instanceof ProjectFileError ? error.message : 'Не получилось открыть файл проекта',
+      );
+    }
+  };
+
+  const exportProject = async () => {
+    try {
+      download(await workspace.getState().exportFile(), projectFileName(project.name));
+    } catch (error) {
+      setMessage(
+        error instanceof ProjectFileError ? error.message : 'Не получилось собрать файл проекта',
+      );
+    }
+  };
+
+  const removeProject = async () => {
+    if (
+      window.confirm(
+        `Удалить проект «${project.name}» из браузера? Без скачанного файла его не вернуть.`,
+      )
+    ) {
+      await workspace.getState().remove();
+      changeTool('select');
+    }
   };
 
   /** Клик по комнате выбирает её, клик внутри замкнутых стен без комнаты — создаёт. */
@@ -208,7 +303,7 @@ export function App() {
         }}
       >
         <LayoutScene
-          key={planNumber}
+          key={opened}
           layout={layout}
           onVertexMove={tool === 'select' ? handleVertexMove : undefined}
           topDown={topDown}
@@ -256,6 +351,27 @@ export function App() {
           void openImage(file);
         }}
         message={message}
+        header={
+          <ProjectPanel
+            id={project.id}
+            name={project.name}
+            status={saveStatus}
+            saved={saved}
+            onRename={workspace.getState().rename}
+            onOpen={(id) => {
+              void openProject(id);
+            }}
+            onExport={() => {
+              void exportProject();
+            }}
+            onImport={(file) => {
+              void importProject(file);
+            }}
+            onRemove={() => {
+              void removeProject();
+            }}
+          />
+        }
       >
         {tool === 'rooms' && (
           <RoomsPanel

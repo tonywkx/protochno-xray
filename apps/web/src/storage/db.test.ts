@@ -1,0 +1,124 @@
+import 'fake-indexeddb/auto';
+import { getEntity, type Project } from '@pps/model';
+import { createStudioProject } from '@pps/model/fixtures';
+import { IDBFactory } from 'fake-indexeddb';
+import { beforeEach, describe, expect, it } from 'vitest';
+import {
+  deleteProject,
+  hasProject,
+  listProjects,
+  openDatabase,
+  openProject,
+  replaceProject,
+  saveProject,
+} from './db';
+
+/** Проект `id` с картинкой `image` под этажом студии. */
+function projectWith(id: string, image: string): Project {
+  const project = createStudioProject();
+  const base = getEntity(project.variants, project.baseVariantId);
+  const levelId = Object.keys(base.layout.levels)[0] ?? '';
+  const underlay = {
+    id: 'underlay',
+    levelId,
+    image,
+    width: 100,
+    height: 100,
+    origin: { x: 0, y: 1000 },
+    scale: 10,
+  };
+  return {
+    ...project,
+    id,
+    name: `Проект ${id}`,
+    variants: { [base.id]: { ...base, layout: { ...base.layout, underlays: { underlay } } } },
+  };
+}
+
+const blob = (text: string) => new Blob([text], { type: 'image/png' });
+
+let db: IDBDatabase;
+
+beforeEach(async () => {
+  db = await openDatabase(new IDBFactory());
+});
+
+describe('база проектов', () => {
+  it('открывает проект с файлами, которые записал replaceProject', async () => {
+    const project = projectWith('a', 'plan');
+    await replaceProject(db, { project, files: new Map([['plan', blob('png')]]) }, 1);
+
+    const opened = await openProject(db, 'a', 2);
+    expect(opened?.project).toEqual(project);
+    expect(await opened?.files.get('plan')?.text()).toBe('png');
+    expect(opened?.files.get('plan')?.type).toBe('image/png');
+    expect(await openProject(db, 'missing', 2)).toBeUndefined();
+  });
+
+  it('при открытии удаляет файлы, на которые проект больше не ссылается', async () => {
+    await replaceProject(
+      db,
+      {
+        project: projectWith('a', 'old'),
+        files: new Map([
+          ['old', blob('old')],
+          ['new', blob('new')],
+        ]),
+      },
+      1,
+    );
+    await saveProject(db, projectWith('a', 'new'), 2);
+
+    expect([...((await openProject(db, 'a', 3))?.files.keys() ?? [])]).toEqual(['new']);
+    // Удалённое не вернуть: проект снова ссылается на old, но файла уже нет.
+    await saveProject(db, projectWith('a', 'old'), 4);
+    expect((await openProject(db, 'a', 5))?.files.size).toBe(0);
+  });
+
+  it('replaceProject заменяет все файлы проекта и не трогает чужие', async () => {
+    await replaceProject(
+      db,
+      { project: projectWith('a', 'plan'), files: new Map([['plan', blob('a1')]]) },
+      1,
+    );
+    await replaceProject(
+      db,
+      { project: projectWith('b', 'plan'), files: new Map([['plan', blob('b')]]) },
+      1,
+    );
+    await replaceProject(
+      db,
+      { project: projectWith('a', 'plan'), files: new Map([['plan', blob('a2')]]) },
+      2,
+    );
+
+    expect(await (await openProject(db, 'a', 3))?.files.get('plan')?.text()).toBe('a2');
+    expect(await (await openProject(db, 'b', 3))?.files.get('plan')?.text()).toBe('b');
+  });
+
+  it('список — последний открытый первым; запись не меняет время открытия', async () => {
+    await saveProject(db, projectWith('a', 'plan'), 1);
+    await saveProject(db, projectWith('b', 'plan'), 2);
+    await openProject(db, 'a', 3);
+    await saveProject(db, { ...projectWith('b', 'plan'), name: 'Иванов' }, 4);
+
+    expect(await listProjects(db)).toEqual([
+      { id: 'a', name: 'Проект a', updatedAt: 1, openedAt: 3 },
+      { id: 'b', name: 'Иванов', updatedAt: 4, openedAt: 2 },
+    ]);
+  });
+
+  it('удаляет проект вместе с файлами', async () => {
+    await replaceProject(
+      db,
+      { project: projectWith('a', 'plan'), files: new Map([['plan', blob('a')]]) },
+      1,
+    );
+    await deleteProject(db, 'a');
+
+    expect(await hasProject(db, 'a')).toBe(false);
+    await saveProject(db, projectWith('a', 'plan'), 2);
+    expect(await hasProject(db, 'a')).toBe(true);
+    expect((await openProject(db, 'a', 3))?.files.size).toBe(0);
+  });
+});

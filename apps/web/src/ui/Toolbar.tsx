@@ -53,6 +53,8 @@ interface ToolbarProps {
   onImage: (file: File) => void;
   /** Ошибка правки или подсказка о промахе; вместо неё — подсказка инструмента. */
   message: string | undefined;
+  /** Панель проекта над инструментами. */
+  header?: ReactNode;
   /** Панель инструмента под его настройками. */
   children?: ReactNode;
 }
@@ -71,6 +73,7 @@ export function Toolbar(props: ToolbarProps) {
 
   return (
     <div className="toolbar">
+      {props.header}
       <div className="toolbar-row">
         <label className="button">
           Картинка…

@@ -1,34 +1,35 @@
-import type { PlanImage } from './new-plan';
+// Картинки открытого проекта по id: файл из хранилища и object URL для сцены (ADR 0004).
 
-// Картинки проекта по id. До хранилища (шаг 11) файл живёт в памяти вкладки как object URL (ADR 0003).
-
-const urls = new Map<string, string>();
+const images = new Map<string, { blob: Blob; url: string }>();
 
 export function imageUrl(id: string): string | undefined {
-  return urls.get(id);
+  return images.get(id)?.url;
 }
 
-/** Регистрирует файл картинки под `id` и узнаёт её размер. Битый файл — ошибка. */
-export async function addImage(file: Blob, id: string): Promise<PlanImage> {
+/** Размер картинки в пикселях. Битый файл — ошибка. */
+export async function measureImage(file: Blob): Promise<{ width: number; height: number }> {
   const url = URL.createObjectURL(file);
   try {
     const image = new Image();
     image.src = url;
     await image.decode();
-    urls.set(id, url);
-    return { id, width: image.naturalWidth, height: image.naturalHeight };
-  } catch (error) {
+    return { width: image.naturalWidth, height: image.naturalHeight };
+  } finally {
     URL.revokeObjectURL(url);
-    throw error;
   }
 }
 
-/** Освобождает память всех картинок, кроме `keepId`: прошлый план больше не нужен. */
-export function releaseImagesExcept(keepId: string): void {
-  for (const [id, url] of urls) {
-    if (id !== keepId) {
+/** Делает доступными картинки открытого проекта. Память прежних освобождается. */
+export function showImages(files: ReadonlyMap<string, Blob>): void {
+  for (const [id, { blob, url }] of images) {
+    if (files.get(id) !== blob) {
       URL.revokeObjectURL(url);
-      urls.delete(id);
+      images.delete(id);
+    }
+  }
+  for (const [id, blob] of files) {
+    if (!images.has(id)) {
+      images.set(id, { blob, url: URL.createObjectURL(blob) });
     }
   }
 }

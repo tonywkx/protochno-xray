@@ -136,6 +136,24 @@
         border-top: 1px solid #d8c9b4;
         font-weight: 600;
       }
+      .project-panel summary {
+        cursor: pointer;
+        font-weight: 600;
+      }
+      .project-panel[open] {
+        padding-bottom: 10px;
+        border-bottom: 1px solid #d8c9b4;
+      }
+      .toolbar .project-panel > * + * {
+        margin-top: 8px;
+      }
+      .project-panel [data-status] {
+        font-weight: 400;
+        color: #6b5d50;
+      }
+      .project-panel [data-status='error'] {
+        color: #8a3b1e;
+      }
       .toolbar-hint {
         margin: 0;
         color: #6b5d50;

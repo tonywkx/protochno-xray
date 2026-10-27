@@ -178,6 +178,21 @@ export function isSelfIntersecting(polygon: readonly Point[]): boolean {
   );
 }
 
+/**
+ * Лежит ли точка внутри многоугольника: луч вправо пересекает контур нечётное число раз.
+ * Для точки на самом контуре ответ любой.
+ */
+export function isPointInPolygon(point: Point, polygon: readonly Point[]): boolean {
+  return cyclicPairs(polygon).reduce((inside, [a, b]) => {
+    // Ребро учитывается, если концы по разные стороны горизонтали точки; верхний конец не входит.
+    if (a.y > point.y === b.y > point.y) {
+      return inside;
+    }
+    const crossingX = a.x + ((point.y - a.y) / (b.y - a.y)) * (b.x - a.x);
+    return crossingX > point.x ? !inside : inside;
+  }, false);
+}
+
 /** С какой стороны от прямой `ab` лежит `c`: 1 — слева, −1 — справа, 0 — на прямой. */
 function orientation(a: Point, b: Point, c: Point): number {
   return Math.sign(cross(subtract(b, a), subtract(c, a)));

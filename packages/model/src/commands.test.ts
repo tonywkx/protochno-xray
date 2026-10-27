@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
+  addRoom,
   addWall,
   calibrateUnderlay,
   CommandError,
   moveVertex,
   placeOpening,
   placeUnderlay,
+  removeRoom,
   splitWall,
+  updateRoom,
   type Command,
   type CommandContext,
   type UnderlayDraft,
@@ -296,6 +299,70 @@ describe('placeOpening', () => {
     ['отрицательный отступ', { ...door, offset: -1 }],
   ])('отказывает: %s', (_, draft) => {
     expect(() => placeOpening(draft)(createStudioLayout(), sequentialIds())).toThrow(CommandError);
+  });
+});
+
+describe('addRoom', () => {
+  it('ставит комнату на контур', () => {
+    const layout = createStudioLayout();
+    delete layout.rooms.studio;
+
+    const next = run(layout, addRoom({ kind: 'bedroom', boundary: ['a', 'b', 'c', 'd'] }));
+    expect(next.rooms.n1).toEqual({ id: 'n1', kind: 'bedroom', boundary: ['a', 'b', 'c', 'd'] });
+    expect(codes(next)).toEqual([]);
+  });
+
+  it.each([
+    ['на контуре уже есть комната', ['c', 'd', 'a', 'b']],
+    ['несуществующий узел', ['a', 'b', 'missing']],
+    ['меньше трёх узлов', ['a', 'b']],
+  ])('отказывает: %s', (_, boundary) => {
+    expect(() =>
+      addRoom({ kind: 'other', boundary })(createStudioLayout(), sequentialIds()),
+    ).toThrow(CommandError);
+  });
+});
+
+describe('updateRoom', () => {
+  it('меняет тип и подпись без пробелов по краям', () => {
+    const next = run(createStudioLayout(), updateRoom('studio', { kind: 'living', name: ' Зал ' }));
+    expect(next.rooms.studio).toMatchObject({ kind: 'living', name: 'Зал' });
+  });
+
+  it('пустая подпись убирает подпись', () => {
+    const layout = createStudioLayout();
+    getEntity(layout.rooms, 'studio').name = 'Зал';
+
+    const next = run(layout, updateRoom('studio', { name: '  ' }));
+    expect(next.rooms.studio).not.toHaveProperty('name');
+  });
+
+  it('без изменений даёт пустой патч', () => {
+    const layout = createStudioLayout();
+    expect(updateRoom('studio', { kind: 'kitchen-living' })(layout, sequentialIds())).toEqual([]);
+    expect(updateRoom('studio', { name: '' })(layout, sequentialIds())).toEqual([]);
+  });
+
+  it('отказывает для несуществующей комнаты', () => {
+    expect(() =>
+      updateRoom('missing', { kind: 'living' })(createStudioLayout(), sequentialIds()),
+    ).toThrow(CommandError);
+  });
+});
+
+describe('removeRoom', () => {
+  it('убирает комнату, стены остаются', () => {
+    const layout = createStudioLayout();
+    const next = run(layout, removeRoom('studio'));
+
+    expect(next.rooms).toEqual({});
+    expect(next.walls).toEqual(layout.walls);
+  });
+
+  it('отказывает для несуществующей комнаты', () => {
+    expect(() => removeRoom('missing')(createStudioLayout(), sequentialIds())).toThrow(
+      CommandError,
+    );
   });
 });
 

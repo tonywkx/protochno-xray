@@ -21,6 +21,7 @@ import {
 } from './patch';
 import {
   OpeningSchema,
+  RoomSchema,
   UnderlaySchema,
   VertexSchema,
   WallSchema,
@@ -28,6 +29,7 @@ import {
   type Opening,
   type Point,
   type Room,
+  type RoomKind,
   type Underlay,
   type Wall,
 } from './schema';
@@ -152,6 +154,57 @@ export function placeOpening(draft: OpeningDraft): Command {
     requireEntity(layout.walls, draft.wallId);
     return [added('openings', parse(OpeningSchema, { ...draft, id: newId(layout.openings) }))];
   };
+}
+
+/** Комната без id: id выдаёт команда. */
+export type RoomDraft = Omit<Room, 'id'>;
+
+/** Добавить комнату по контуру из узлов. Вторую комнату на тех же узлах не ставим. */
+export function addRoom(draft: RoomDraft): Command {
+  return (layout, context) => {
+    const newId = idSource(context);
+    for (const vertexId of draft.boundary) {
+      requireEntity(layout.vertices, vertexId);
+    }
+    const vertexIds = new Set(draft.boundary);
+    const twin = Object.values(layout.rooms).find(
+      ({ boundary }) =>
+        boundary.length === draft.boundary.length && boundary.every((id) => vertexIds.has(id)),
+    );
+    if (twin) {
+      throw new CommandError('На этом контуре уже есть комната');
+    }
+    return [added('rooms', parse(RoomSchema, { ...draft, id: newId(layout.rooms) }))];
+  };
+}
+
+export interface RoomChanges {
+  kind?: RoomKind;
+  /** Подпись; пустая или из пробелов убирает её, и комната называется по типу. */
+  name?: string;
+}
+
+/** Поменять тип и подпись комнаты. */
+export function updateRoom(roomId: string, changes: RoomChanges): Command {
+  return (layout) => {
+    const room = requireEntity(layout.rooms, roomId);
+    const next: Room = { ...room, kind: changes.kind ?? room.kind };
+    const name = (changes.name ?? room.name)?.trim();
+    if (name) {
+      next.name = name;
+    } else {
+      delete next.name;
+    }
+    if (next.kind === room.kind && next.name === room.name) {
+      return [];
+    }
+    return [changed('rooms', room, parse(RoomSchema, next))];
+  };
+}
+
+/** Убрать комнату. Стены и узлы её контура остаются. */
+export function removeRoom(roomId: string): Command {
+  return (layout) => [removed('rooms', requireEntity(layout.rooms, roomId))];
 }
 
 /** Подложка без id: id выдаёт команда. */

@@ -4,6 +4,7 @@ import {
   cyclicPairs,
   distance,
   intersectLines,
+  isPointInPolygon,
   isSelfIntersecting,
   polygonArea,
   segmentsIntersect,
@@ -196,5 +197,37 @@ describe('isSelfIntersecting', () => {
         { x: 0, y: 2000 },
       ]),
     ).toBe(true);
+  });
+});
+
+describe('isPointInPolygon', () => {
+  const ell = [
+    { x: 0, y: 0 },
+    { x: 4000, y: 0 },
+    { x: 4000, y: 2000 },
+    { x: 2000, y: 2000 },
+    { x: 2000, y: 4000 },
+    { x: 0, y: 4000 },
+  ];
+
+  it('отличает точки внутри и снаружи', () => {
+    expect(isPointInPolygon({ x: 500, y: 500 }, square)).toBe(true);
+    expect(isPointInPolygon({ x: 1500, y: 500 }, square)).toBe(false);
+    expect(isPointInPolygon({ x: 500, y: -1 }, square)).toBe(false);
+  });
+
+  it('видит вырез невыпуклого контура', () => {
+    expect(isPointInPolygon({ x: 1000, y: 3000 }, ell)).toBe(true);
+    expect(isPointInPolygon({ x: 3000, y: 3000 }, ell)).toBe(false);
+  });
+
+  it('не путается, когда луч проходит через узел', () => {
+    // Луч из (1000, 2000) вправо проходит через узлы (2000, 2000) и (4000, 2000).
+    expect(isPointInPolygon({ x: 1000, y: 2000 }, ell)).toBe(true);
+    expect(isPointInPolygon({ x: -1000, y: 2000 }, ell)).toBe(false);
+  });
+
+  it('не зависит от направления обхода', () => {
+    expect(isPointInPolygon({ x: 1000, y: 3000 }, ell.toReversed())).toBe(true);
   });
 });

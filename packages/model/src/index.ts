@@ -8,3 +8,4 @@ export * from './wall-solids';
 export * from './patch';
 export * from './commands';
 export * from './underlay';
+export * from './files';

@@ -1,4 +1,5 @@
-import { DataTexture, MeshToonNodeMaterial, NearestFilter, RGBAFormat } from 'three/webgpu';
+import type { Room, RoomKind } from '@pps/model';
+import { Color, DataTexture, MeshToonNodeMaterial, NearestFilter, RGBAFormat } from 'three/webgpu';
 
 // Общий toon-материал: освещённость квантуется по ступеням карты тонов, поэтому
 // стены, полы и любая будущая мебель выглядят в одном рисованном стиле.
@@ -15,7 +16,27 @@ const FINISH_COLORS: Readonly<Record<string, string>> = {
 export const WALL_COLOR = '#ebe2d3';
 /** Верх стены темнее граней, как у срезанных стен в играх-симуляторах: видно толщину. */
 export const WALL_TOP_COLOR = '#4d413a';
-export const FLOOR_COLOR = '#d8c3a5';
+const FLOOR_COLOR = '#d8c3a5';
+
+/** Пол по типу комнаты, пока отделка не выбрана: дерево в комнатах, плитка в мокрых зонах, бетон снаружи. */
+const FLOOR_COLORS: Readonly<Record<RoomKind, string>> = {
+  living: '#d2a877',
+  bedroom: '#d9b78c',
+  kitchen: '#e4d9c6',
+  'kitchen-living': '#d2a877',
+  bathroom: '#c6dbdd',
+  toilet: '#c6dbdd',
+  hallway: '#cdb99f',
+  wardrobe: '#d9b78c',
+  storage: '#c9bcab',
+  balcony: '#bcb6ad',
+  loggia: '#bcb6ad',
+  other: FLOOR_COLOR,
+};
+
+/** Тёплый тон выбранного: подмешивается к цвету, а не заменяет его, чтобы тип был виден. */
+const HIGHLIGHT_COLOR = new Color('#f2b84b');
+const HIGHLIGHT_SHARE = 0.5;
 
 const gradientMap = createGradientMap();
 const materialsByColor = new Map<string, MeshToonNodeMaterial>();
@@ -32,6 +53,15 @@ export function toonMaterial(color: string): MeshToonNodeMaterial {
 
 export function finishColor(finishId: string | undefined, fallback: string): string {
   return (finishId === undefined ? undefined : FINISH_COLORS[finishId]) ?? fallback;
+}
+
+/** Цвет пола комнаты: отделка, а без неё — цвет по типу. */
+export function floorColor(room: Room): string {
+  return finishColor(room.floorMaterial, FLOOR_COLORS[room.kind]);
+}
+
+export function highlightColor(color: string): string {
+  return `#${new Color(color).lerp(HIGHLIGHT_COLOR, HIGHLIGHT_SHARE).getHexString()}`;
 }
 
 function createGradientMap(): DataTexture {

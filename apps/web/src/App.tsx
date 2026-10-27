@@ -1,8 +1,16 @@
 import {
+  addRoom,
   calibrateUnderlay,
   CommandError,
+  findEnclosure,
+  findEntity,
   getEntity,
   moveVertex,
+  polygonArea,
+  removeRoom,
+  roomAt,
+  roomAxialArea,
+  updateRoom,
   type Command,
   type Layout,
   type Point,
@@ -16,9 +24,11 @@ import { historyAction } from './editor/hotkeys';
 import { addImage, releaseImagesExcept } from './editor/images';
 import { createPlanLayout } from './editor/new-plan';
 import type { OpeningKind } from './editor/opening-draft';
+import { roomTitle } from './editor/rooms';
 import { browserContext, createEditorStore } from './editor/store';
 import { LayoutScene } from './scene/LayoutScene';
 import { Tracer, type TraceTool } from './scene/Tracer';
+import { RoomsPanel } from './ui/RoomsPanel';
 import { Toolbar, type Tool } from './ui/Toolbar';
 
 const project = createStudioProject();
@@ -66,8 +76,12 @@ export function App() {
   /** Номер шага истории для инструмента: отмена и повтор сбрасывают начатую обводку. */
   const [historyStep, setHistoryStep] = useState(0);
   const [message, setMessage] = useState<string>();
+  const [selectedRoomId, setSelectedRoomId] = useState<string>();
 
   const level = tracedLevel(layout);
+  // Отмена может убрать выбранную комнату: тогда выбора нет.
+  const selectedRoom =
+    selectedRoomId === undefined ? undefined : findEntity(layout.rooms, selectedRoomId);
   const underlay = Object.values(layout.underlays).find(({ levelId }) => levelId === level?.id);
   const traceTool: TraceTool | undefined =
     tool === 'walls'
@@ -76,7 +90,9 @@ export function App() {
         ? { kind: 'opening', openingKind }
         : tool === 'calibrate' && underlay
           ? { kind: 'calibrate' }
-          : undefined;
+          : tool === 'rooms'
+            ? { kind: 'rooms' }
+            : undefined;
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -135,6 +151,35 @@ export function App() {
     changeTool('calibrate');
   };
 
+  /** Клик по комнате выбирает её, клик внутри замкнутых стен без комнаты — создаёт. */
+  const pickRoom = (point: Point) => {
+    if (!level) {
+      return;
+    }
+    const room = roomAt(layout, level.id, point);
+    const boundary = findEnclosure(layout, level.id, point);
+    if (room) {
+      setSelectedRoomId(room.id);
+      // Внутри комнаты дорисовали стены. Делить комнаты научимся позже, пока — заново.
+      const inner = boundary?.map((id) => getEntity(layout.vertices, id));
+      setMessage(
+        inner && polygonArea(inner) < roomAxialArea(layout, room)
+          ? `Внутри «${roomTitle(room)}» есть стены: удалите комнату и отметьте части заново`
+          : undefined,
+      );
+      return;
+    }
+    if (!boundary) {
+      setSelectedRoomId(undefined);
+      setMessage('Вокруг нет замкнутого контура стен без перемычек и пересечений');
+      return;
+    }
+    const before = new Set(Object.keys(layout.rooms));
+    if (execute(addRoom({ kind: 'other', boundary }))) {
+      setSelectedRoomId(Object.keys(editor.getState().layout.rooms).find((id) => !before.has(id)));
+    }
+  };
+
   const calibrate = (length: number) => {
     if (underlay && measured && execute(calibrateUnderlay(underlay.id, ...measured, length))) {
       changeTool('walls');
@@ -168,6 +213,7 @@ export function App() {
           onVertexMove={tool === 'select' ? handleVertexMove : undefined}
           topDown={topDown}
           underlayOpacity={opacity}
+          selectedRoomId={tool === 'rooms' ? selectedRoom?.id : undefined}
         >
           {traceTool && level && (
             <Tracer
@@ -184,6 +230,7 @@ export function App() {
                 setMeasured([a, b]);
                 setMessage(undefined);
               }}
+              onRoomClick={pickRoom}
               onMiss={setMessage}
             />
           )}
@@ -209,7 +256,21 @@ export function App() {
           void openImage(file);
         }}
         message={message}
-      />
+      >
+        {tool === 'rooms' && (
+          <RoomsPanel
+            layout={layout}
+            selected={selectedRoom}
+            onSelect={setSelectedRoomId}
+            onChange={(roomId, changes) => {
+              execute(updateRoom(roomId, changes));
+            }}
+            onRemove={(roomId) => {
+              execute(removeRoom(roomId));
+            }}
+          />
+        )}
+      </Toolbar>
       {issues.length > 0 && (
         <ul className="issues">
           {issues.map(({ code, entityId, message: text }) => (

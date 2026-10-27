@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent } from 'react';
+import { useState, type ChangeEvent, type ReactNode } from 'react';
 import type { OpeningKind } from '../editor/opening-draft';
 import type { TraceTool } from '../scene/Tracer';
 
@@ -12,6 +12,7 @@ const TOOLS: readonly { tool: Tool; label: string }[] = [
   { tool: 'calibrate', label: 'Масштаб' },
   { tool: 'walls', label: 'Стены' },
   { tool: 'opening', label: 'Проём' },
+  { tool: 'rooms', label: 'Комнаты' },
 ];
 
 const OPENING_KINDS: readonly { kind: OpeningKind; label: string }[] = [
@@ -26,6 +27,7 @@ const HINTS: Readonly<Record<Tool, string>> = {
   walls: 'Кликайте по углам. Повторный клик или Esc — закончить.',
   opening:
     'Кликните по стене у одного края проёма, потом у другого. У двери первый клик — петли, второй — куда открывается.',
+  rooms: 'Кликните внутри замкнутых стен — появится комната. Клик по комнате выбирает её.',
 };
 
 interface ToolbarProps {
@@ -51,6 +53,8 @@ interface ToolbarProps {
   onImage: (file: File) => void;
   /** Ошибка правки или подсказка о промахе; вместо неё — подсказка инструмента. */
   message: string | undefined;
+  /** Панель инструмента под его настройками. */
+  children?: ReactNode;
 }
 
 export function Toolbar(props: ToolbarProps) {
@@ -151,6 +155,8 @@ export function Toolbar(props: ToolbarProps) {
       )}
 
       {tool === 'calibrate' && measuring && <LengthForm onSubmit={props.onCalibrate} />}
+
+      {props.children}
 
       {props.opacity !== undefined && (
         <label className="toolbar-row">

@@ -62,7 +62,8 @@
       .toolbar button,
       .toolbar .button,
       .toolbar select,
-      .toolbar input[type='number'] {
+      .toolbar input[type='number'],
+      .toolbar input[type='text'] {
         min-height: 32px;
         padding: 0 10px;
         border: 1px solid #d8c9b4;
@@ -102,6 +103,38 @@
       }
       .segmented button:last-child {
         border-radius: 0 6px 6px 0;
+      }
+      .toolbar input[type='text'] {
+        flex: 1;
+        min-width: 10em;
+      }
+      .room-list {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        max-height: 40vh;
+        margin: 0;
+        padding: 0;
+        overflow-y: auto;
+        list-style: none;
+      }
+      .toolbar .room-list button,
+      .room-total {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        width: 100%;
+      }
+      .toolbar .room-list button {
+        border-color: transparent;
+        background: transparent;
+        text-align: left;
+      }
+      .room-total {
+        margin: 4px 0 0;
+        padding: 6px 11px 0;
+        border-top: 1px solid #d8c9b4;
+        font-weight: 600;
       }
       .toolbar-hint {
         margin: 0;

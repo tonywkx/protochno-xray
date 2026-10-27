@@ -16,7 +16,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { type DirectionalLight, Vector3 } from 'three/webgpu';
 import { CUT_WALL_HEIGHT, cutawayWallIds } from './cutaway';
 import { IsometricControls } from './IsometricControls';
-import { finishColor, FLOOR_COLOR, toonMaterial, WALL_COLOR, WALL_TOP_COLOR } from './materials';
+import { floorColor, highlightColor, toonMaterial, WALL_COLOR, WALL_TOP_COLOR } from './materials';
 import {
   createFloorGeometry,
   createSolidGeometry,
@@ -46,6 +46,8 @@ interface LayoutSceneProps {
   topDown?: boolean;
   /** Непрозрачность картинок-подложек, 0 — скрыты. */
   underlayOpacity?: number;
+  /** Комната, пол которой подсвечен. */
+  selectedRoomId?: string;
   /** Слой инструментов в координатах плана. */
   children?: ReactNode;
 }
@@ -56,6 +58,7 @@ export function LayoutScene({
   onVertexMove,
   topDown = false,
   underlayOpacity = 1,
+  selectedRoomId,
   children,
 }: LayoutSceneProps) {
   const footprints = useMemo(() => wallFootprints(layout), [layout]);
@@ -105,7 +108,12 @@ export function LayoutScene({
       {/* Центр раскладки — в начале координат: туда смотрят камера и солнце. */}
       <group position={[-centerX, 0, -centerZ]}>
         {Object.values(layout.rooms).map((room) => (
-          <RoomFloor key={room.id} layout={layout} room={room} />
+          <RoomFloor
+            key={room.id}
+            layout={layout}
+            room={room}
+            selected={room.id === selectedRoomId}
+          />
         ))}
         {Object.values(layout.walls).map((wall) => {
           const footprint = footprints.get(wall.id);
@@ -173,10 +181,11 @@ function WallMesh({ layout, wall, footprint, cut }: WallMeshProps) {
 interface RoomFloorProps {
   layout: Layout;
   room: Room;
+  selected: boolean;
 }
 
 /** Пол по осевому контуру: под проёмами дверей нет щели до соседней комнаты. */
-function RoomFloor({ layout, room }: RoomFloorProps) {
+function RoomFloor({ layout, room, selected }: RoomFloorProps) {
   const geometry = useMemo(
     () => createFloorGeometry(roomPolygon(layout, room), roomLevel(layout, room).elevation),
     [layout, room],
@@ -192,7 +201,7 @@ function RoomFloor({ layout, room }: RoomFloorProps) {
   return (
     <mesh
       geometry={geometry}
-      material={toonMaterial(finishColor(room.floorMaterial, FLOOR_COLOR))}
+      material={toonMaterial(selected ? highlightColor(floorColor(room)) : floorColor(room))}
       receiveShadow
     />
   );

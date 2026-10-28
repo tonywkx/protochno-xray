@@ -63,7 +63,10 @@
       .toolbar .button,
       .toolbar select,
       .toolbar input[type='number'],
-      .toolbar input[type='text'] {
+      .toolbar input[type='text'],
+      .photo-editor button,
+      .photo-editor .button,
+      .photo-editor input[type='number'] {
         min-height: 32px;
         padding: 0 10px;
         border: 1px solid #d8c9b4;
@@ -77,7 +80,8 @@
         align-items: center;
         cursor: pointer;
       }
-      .toolbar input[type='number'] {
+      .toolbar input[type='number'],
+      .photo-editor input[type='number'] {
         width: 7em;
       }
       .toolbar button[aria-pressed='true'] {
@@ -85,7 +89,8 @@
         background: #d9734e;
         color: #fff;
       }
-      .toolbar button:disabled {
+      .toolbar button:disabled,
+      .photo-editor button:disabled {
         opacity: 0.45;
       }
       .segmented {
@@ -159,6 +164,140 @@
         color: #6b5d50;
         line-height: 1.4;
       }
+      .photo-list {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        max-height: 40vh;
+        margin: 0;
+        padding: 0;
+        overflow-y: auto;
+        list-style: none;
+      }
+      .photo-list li {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .photo-title {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .photo-title small {
+        color: #6b5d50;
+      }
+      .photo-actions,
+      .photo-editor-actions {
+        display: inline-flex;
+        gap: 4px;
+        margin-left: auto;
+      }
+      .photo-editor {
+        position: fixed;
+        inset: 0;
+        z-index: 10;
+        display: flex;
+        flex-direction: column;
+        background: #f3ece2;
+        color: #4d413a;
+        font-size: 13px;
+      }
+      .photo-editor-bar {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 10px 12px;
+        background: #fffaf2;
+      }
+      .photo-editor-bar p {
+        margin: 0;
+      }
+      .photo-panes {
+        display: grid;
+        flex: 1;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        min-height: 0;
+        padding: 8px;
+      }
+      .photo-pane {
+        position: relative;
+        min-height: 0;
+        overflow: hidden;
+        border-radius: 8px;
+        background: #fffaf2;
+      }
+      .photo-pane svg {
+        display: block;
+        width: 100%;
+        height: 100%;
+        touch-action: none;
+        user-select: none;
+      }
+      .photo-pane-note {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        margin: 0;
+        color: #6b5d50;
+      }
+      .photo-pane :is(line, circle, polygon) {
+        vector-effect: non-scaling-stroke;
+      }
+      .marker {
+        --color: #2f7d4a;
+        cursor: grab;
+      }
+      /* Метки без перетаскивания не заслоняют узлы под собой. */
+      .marker:not([data-drag]) {
+        pointer-events: none;
+      }
+      .marker[data-state='selected'] {
+        --color: #d9734e;
+      }
+      .marker[data-state='bad'] {
+        --color: #c0392b;
+      }
+      .marker[data-state='pending'] {
+        --color: #1d5fa8;
+      }
+      .marker :is(circle, line) {
+        fill: none;
+        stroke: var(--color);
+        stroke-width: 2px;
+      }
+      .marker text {
+        fill: var(--color);
+        font-weight: 600;
+        paint-order: stroke;
+        stroke: #fffaf2;
+        stroke-width: 3px;
+      }
+      .surface-outline {
+        fill: none;
+        stroke: #4d413a;
+        stroke-width: 1.5px;
+      }
+      .surface-guide {
+        stroke: #b55a37;
+        stroke-width: 1px;
+        stroke-dasharray: 6 4;
+      }
+      .photo-pane text {
+        fill: #6b5d50;
+      }
+      .surface-target {
+        cursor: pointer;
+      }
+      .surface-target circle:last-child {
+        fill: #fffaf2;
+        stroke: #b55a37;
+        stroke-width: 1.5px;
+      }
       @media (max-width: 760px) {
         .toolbar {
           left: 12px;
@@ -167,6 +306,10 @@
         .issues {
           top: auto;
           bottom: 44px;
+        }
+        .photo-panes {
+          grid-template-columns: 1fr;
+          grid-template-rows: 1fr 1fr;
         }
       }
     </style>

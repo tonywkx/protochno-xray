@@ -24,3 +24,11 @@ export function historyAction(press: KeyPress): HistoryAction | undefined {
 function latinLetter({ key, code }: KeyPress): string {
   return /^[a-z]$/i.test(key) ? key.toLowerCase() : code.replace(/^Key/, '').toLowerCase();
 }
+
+/** Фокус в поле ввода: там клавиши правят текст, а не раскладку. */
+export function isEditable(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+  );
+}

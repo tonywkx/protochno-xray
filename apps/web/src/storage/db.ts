@@ -127,6 +127,20 @@ export async function saveProject(db: IDBDatabase, project: Project, now: number
   });
 }
 
+/** Дописывает файлы открытого проекта, например новые фото. Прежние файлы не трогает. */
+export async function saveFiles(
+  db: IDBDatabase,
+  projectId: string,
+  files: ReadonlyMap<string, Blob>,
+): Promise<void> {
+  await run(db, 'readwrite', async (_projects, store) => {
+    for (const [id, blob] of files) {
+      const record: FileRecord = { projectId, id, blob };
+      await request(store.put(record));
+    }
+  });
+}
+
 /** Записывает проект вместе с файлами вместо прежних: новый план, импорт из файла. */
 export async function replaceProject(
   db: IDBDatabase,

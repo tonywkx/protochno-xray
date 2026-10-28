@@ -13,6 +13,7 @@ const TOOLS: readonly { tool: Tool; label: string }[] = [
   { tool: 'walls', label: 'Стены' },
   { tool: 'opening', label: 'Проём' },
   { tool: 'rooms', label: 'Комнаты' },
+  { tool: 'photos', label: 'Фото' },
 ];
 
 const OPENING_KINDS: readonly { kind: OpeningKind; label: string }[] = [
@@ -28,7 +29,11 @@ const HINTS: Readonly<Record<Tool, string>> = {
   opening:
     'Кликните по стене у одного края проёма, потом у другого. У двери первый клик — петли, второй — куда открывается.',
   rooms: 'Кликните внутри замкнутых стен — появится комната. Клик по комнате выбирает её.',
+  photos: 'Добавьте фото стен и пола, затем привяжите каждое к стене или полу и отметьте точки.',
 };
+
+/** Картинки, которые принимаем: HEIC открывает Safari, в остальных браузерах — понятная ошибка. */
+export const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif';
 
 interface ToolbarProps {
   tool: Tool;
@@ -77,12 +82,7 @@ export function Toolbar(props: ToolbarProps) {
       <div className="toolbar-row">
         <label className="button">
           Картинка…
-          <input
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            hidden
-            onChange={handleFile}
-          />
+          <input type="file" accept={IMAGE_ACCEPT} hidden onChange={handleFile} />
         </label>
         <div className="segmented" role="group" aria-label="Инструмент">
           {TOOLS.map(({ tool: value, label }) => (

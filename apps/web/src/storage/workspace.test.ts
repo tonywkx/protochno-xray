@@ -6,7 +6,7 @@ import { baseLayout, createDemoProject } from '../editor/project';
 import { createEditorStore } from '../editor/store';
 import { openDatabase } from './db';
 import { ProjectFileError } from './project-file';
-import { createWorkspace } from './workspace';
+import { createWorkspace, StorageError } from './workspace';
 
 let context: CommandContext;
 let clock: number;
@@ -24,7 +24,13 @@ beforeEach(() => {
 function startWorkspace(database: Promise<IDBDatabase>) {
   const project = createDemoProject(context);
   const editor = createEditorStore(baseLayout(project), context);
-  const images = { measure: () => Promise.resolve({ width: 1200, height: 800 }), show: vi.fn() };
+  const images = {
+    load: (blob: Blob) =>
+      blob.type === 'image/heic'
+        ? Promise.reject(new Error('HEIC'))
+        : Promise.resolve({ blob, width: 1200, height: 800 }),
+    show: vi.fn(),
+  };
   const workspace = createWorkspace({
     project,
     editor,
@@ -111,6 +117,35 @@ describe('рабочее место', () => {
     ).toEqual(['Иванов', 'Петров, кв. 12']);
     const [image] = workspace.getState().files.values();
     expect(await image?.text()).toBe('png');
+  });
+
+  it('фото ложатся в базу одним шагом истории, неоткрывшиеся возвращаются', async () => {
+    const session = startWorkspace(database);
+    const { workspace, editor } = session;
+    await workspace.getState().newPlan(plan, 'Иванов');
+    const failed = await workspace
+      .getState()
+      .addPhotos([
+        new File(['wall'], 'IMG_1.jpg', { type: 'image/jpeg' }),
+        new File(['heic'], 'IMG_2.HEIC', { type: 'image/heic' }),
+        new File(['floor'], 'IMG_3.jpg', { type: 'image/jpeg' }),
+      ]);
+
+    expect(failed.map(({ name }) => name)).toEqual(['IMG_2.HEIC']);
+    const photos = Object.values(editor.getState().layout.photos);
+    expect(photos.map(({ name, width }) => [name, width])).toEqual([
+      ['IMG_1.jpg', 1200],
+      ['IMG_3.jpg', 1200],
+    ]);
+    expect(editor.getState().past).toHaveLength(1);
+    expect(session.images.show).toHaveBeenLastCalledWith(workspace.getState().files);
+    await workspace.getState().flush();
+
+    const reloaded = startWorkspace(database);
+    await reloaded.workspace.getState().start();
+    const files = reloaded.workspace.getState().files;
+    expect(await files.get(photos[1]?.image ?? '')?.text()).toBe('floor');
+    expect(files.size).toBe(3);
   });
 
   it('файл проекта переносит проект на другое устройство', async () => {
@@ -221,5 +256,12 @@ describe('рабочее место', () => {
     expect(workspace.getState().status.kind).toBe('error');
     expect(workspace.getState().project.name).toBe('Иванов');
     expect((await workspace.getState().exportFile()).size).toBeGreaterThan(0);
+
+    // Фото без базы не добавляются: проект ссылался бы на файлы, которых нет.
+    const failed = await workspace
+      .getState()
+      .addPhotos([new File(['wall'], 'IMG_1.jpg', { type: 'image/jpeg' })]);
+    expect(failed).toEqual([{ name: 'IMG_1.jpg', error: expect.any(StorageError) as unknown }]);
+    expect(session.editor.getState().layout.photos).toEqual({});
   });
 });

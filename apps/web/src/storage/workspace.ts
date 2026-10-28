@@ -1,4 +1,4 @@
-import type { CommandContext, Project } from '@pps/model';
+import { addPhotos, type CommandContext, type PhotoDraft, type Project } from '@pps/model';
 import type { StoreApi } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 import {
@@ -15,6 +15,7 @@ import {
   listProjects,
   openProject,
   replaceProject,
+  saveFiles,
   saveProject,
   type SavedProject,
 } from './db';
@@ -29,10 +30,28 @@ export type SaveStatus =
   | { kind: 'saved'; at: number }
   | { kind: 'error'; message: string };
 
+/** Картинка, готовая лечь в проект: файл в формате, который открывают браузеры, и размер в пикселях. */
+export interface LoadedImage {
+  blob: Blob;
+  width: number;
+  height: number;
+}
+
+/** Файлы не записались в базу браузера; сообщение — для человека. */
+export class StorageError extends Error {
+  override name = 'StorageError';
+}
+
+/** Фото, которое не удалось добавить. */
+export interface PhotoFailure {
+  name: string;
+  error: unknown;
+}
+
 /** Картинки для сцены. В браузере — `editor/images.ts`. */
 export interface ImageRegistry {
-  /** Размер картинки в пикселях. Битый файл — ошибка. */
-  measure: (file: Blob) => Promise<{ width: number; height: number }>;
+  /** Открывает картинку: HEIC переводит в JPEG, если браузер его читает. Битый файл — ошибка. */
+  load: (file: Blob) => Promise<LoadedImage>;
   /** Делает доступными файлы открытого проекта, прежние освобождает. */
   show: (files: ReadonlyMap<string, Blob>) => void;
 }
@@ -67,6 +86,12 @@ export interface WorkspaceStore {
   rename: (name: string) => void;
   /** Новый проект по картинке планировки. Битая картинка — ошибка. */
   newPlan: (file: Blob, name: string) => Promise<void>;
+  /**
+   * Добавляет фото в открытый проект одним шагом истории, файлы сразу пишет в базу.
+   * Возвращает фото, которые не открылись: остальные добавлены. Если база файлы не приняла,
+   * не добавляется ни одно — ошибка у каждого `StorageError`.
+   */
+  addPhotos: (files: readonly File[]) => Promise<PhotoFailure[]>;
   open: (id: string) => Promise<void>;
   /**
    * Открывает файл проекта. Проект с тем же id заменяется, только если `confirmReplace`
@@ -228,12 +253,46 @@ export function createWorkspace({
 
       newPlan: (file, name) =>
         exclusive(async () => {
-          const { width, height } = await images.measure(file);
+          const { blob, width, height } = await images.load(file);
           const image = { id: context.newId(), width, height };
           await replace({
             project: createPlanProject(image, name, context),
-            files: new Map([[image.id, file]]),
+            files: new Map([[image.id, blob]]),
           });
+        }),
+
+      addPhotos: (files) =>
+        exclusive(async () => {
+          const failed: PhotoFailure[] = [];
+          const drafts: PhotoDraft[] = [];
+          const blobs = new Map<string, Blob>();
+          for (const file of files) {
+            try {
+              const { blob, width, height } = await images.load(file);
+              const image = context.newId();
+              blobs.set(image, blob);
+              drafts.push({ image, width, height, name: file.name });
+            } catch (error) {
+              failed.push({ name: file.name, error });
+            }
+          }
+          if (drafts.length === 0) {
+            return failed;
+          }
+          // Сначала файлы, потом ссылки на них: проект в базе не ссылается на то, чего там нет.
+          // Иначе следующее автосохранение записало бы проект, а фото пропали бы после перезагрузки.
+          try {
+            await saveFiles(await database, get().project.id, blobs);
+          } catch (error) {
+            fail(error);
+            const reason = new StorageError(`Браузер не сохранил фото: ${saveError(error)}.`);
+            return [...failed, ...drafts.map(({ name }) => ({ name: name ?? '', error: reason }))];
+          }
+          const merged = new Map([...get().files, ...blobs]);
+          images.show(merged);
+          set({ files: merged });
+          editor.getState().execute(addPhotos(drafts));
+          return failed;
         }),
 
       open: (id) =>

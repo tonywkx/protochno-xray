@@ -10,6 +10,7 @@ import {
   openDatabase,
   openProject,
   replaceProject,
+  saveFiles,
   saveProject,
 } from './db';
 
@@ -79,6 +80,23 @@ describe('база проектов', () => {
     // Удалённое не вернуть: проект снова ссылается на old, но файла уже нет.
     await saveProject(db, projectWith('a', 'old'), 4);
     expect((await openProject(db, 'a', 5))?.files.size).toBe(0);
+  });
+
+  it('saveFiles дописывает файлы к записанным, проект с ними открывается', async () => {
+    const project = projectWith('a', 'plan');
+    await replaceProject(db, { project, files: new Map([['plan', blob('plan')]]) }, 1);
+    await saveFiles(db, 'a', new Map([['photo', blob('photo')]]));
+
+    const base = getEntity(project.variants, project.baseVariantId);
+    const photo = { id: 'p', image: 'photo', width: 10, height: 10 };
+    const withPhoto: Project = {
+      ...project,
+      variants: { [base.id]: { ...base, layout: { ...base.layout, photos: { p: photo } } } },
+    };
+    await saveProject(db, withPhoto, 2);
+    const files = (await openProject(db, 'a', 3))?.files;
+    expect(await files?.get('plan')?.text()).toBe('plan');
+    expect(await files?.get('photo')?.text()).toBe('photo');
   });
 
   it('replaceProject заменяет все файлы проекта и не трогает чужие', async () => {

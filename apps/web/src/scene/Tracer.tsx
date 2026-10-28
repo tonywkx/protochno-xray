@@ -33,7 +33,8 @@ export type TraceTool =
   | { kind: 'walls'; thickness: number; loadBearing: boolean }
   | { kind: 'opening'; openingKind: OpeningKind }
   | { kind: 'calibrate' }
-  | { kind: 'rooms' };
+  | { kind: 'rooms' }
+  | { kind: 'photos' };
 
 /** Радиус привязки, пиксели экрана. */
 const SNAP_PIXELS = 12;
@@ -87,8 +88,8 @@ interface TracerProps {
   /** Выполняет правку. False — команда отказала, и шаг инструмента не засчитан. */
   onCommand: (command: Command) => boolean;
   onMeasure: (a: Point, b: Point) => void;
-  /** Клик по полу инструментом комнат. */
-  onRoomClick: (point: Point) => void;
+  /** Клик по полу инструментом комнат или фото. */
+  onFloorClick: (point: Point) => void;
   /** Подсказка, когда клик не попал туда, куда нужно. */
   onMiss: (message: string) => void;
 }
@@ -101,7 +102,7 @@ interface Cursor {
 
 /**
  * Обводка по клику на полу этажа: цепочка стен, проём по двум точкам на стене,
- * отрезок калибровки, комната по клику внутри контура. Перетаскивание остаётся камере,
+ * отрезок калибровки, комната или привязка фото по клику. Перетаскивание остаётся камере,
  * Esc сбрасывает начатое.
  */
 export function Tracer(props: TracerProps) {
@@ -226,7 +227,7 @@ export function Tracer(props: TracerProps) {
     } else if (tool.kind === 'calibrate') {
       clickCalibrate(at);
     } else {
-      props.onRoomClick(at.point);
+      props.onFloorClick(at.point);
     }
   });
   const handleMove = useEffectEvent((event: PointerEvent | undefined) => {

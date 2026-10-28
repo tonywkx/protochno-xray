@@ -7,29 +7,36 @@ import {
   getEntity,
   moveVertex,
   polygonArea,
+  removePhoto,
   removeRoom,
   roomAt,
   roomAxialArea,
+  updatePhoto,
   updateRoom,
   type Command,
   type Layout,
+  type PhotoAnchor,
   type Point,
 } from '@pps/model';
 import { Canvas } from '@react-three/fiber';
 import { useEffect, useState } from 'react';
 import { WebGPURenderer } from 'three/webgpu';
 import { useStore } from 'zustand';
-import { historyAction } from './editor/hotkeys';
-import { measureImage, showImages } from './editor/images';
+import { historyAction, isEditable } from './editor/hotkeys';
+import { ImageFormatError } from './editor/image-format';
+import { loadImage, showImages } from './editor/images';
 import type { OpeningKind } from './editor/opening-draft';
 import { baseLayout, createDemoProject, nameFromFile } from './editor/project';
 import { roomTitle } from './editor/rooms';
 import { browserContext, createEditorStore } from './editor/store';
+import { isSameSurface, pickSurface, surfaceKey } from './photos/surface';
 import { LayoutScene } from './scene/LayoutScene';
 import { Tracer, type TraceTool } from './scene/Tracer';
 import { openDatabase } from './storage/db';
 import { ProjectFileError, projectFileName } from './storage/project-file';
-import { createWorkspace } from './storage/workspace';
+import { createWorkspace, StorageError } from './storage/workspace';
+import { PhotoEditor } from './ui/PhotoEditor';
+import { PhotosPanel } from './ui/PhotosPanel';
 import { ProjectPanel } from './ui/ProjectPanel';
 import { RoomsPanel } from './ui/RoomsPanel';
 import { Toolbar, type Tool } from './ui/Toolbar';
@@ -51,7 +58,7 @@ const workspace = createWorkspace({
   project: demo,
   editor,
   database: openDatabase(),
-  images: { measure: measureImage, show: showImages },
+  images: { load: loadImage, show: showImages },
   context: browserContext,
   persist: requestPersistence,
 });
@@ -80,13 +87,6 @@ function download(file: Blob, name: string) {
   }, 60_000);
 }
 
-function isEditable(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLElement &&
-    (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
-  );
-}
-
 /** Этаж, который обводим: этаж подложки, а без неё — самый нижний. */
 function tracedLevel(layout: Layout) {
   const underlay = Object.values(layout.underlays)[0];
@@ -101,6 +101,7 @@ export function App() {
   const layout = useStore(editor, (state) => state.layout);
   const issues = useStore(editor, (state) => state.issues);
   const project = useStore(workspace, (state) => state.project);
+  const files = useStore(workspace, (state) => state.files);
   const saved = useStore(workspace, (state) => state.saved);
   const saveStatus = useStore(workspace, (state) => state.status);
   /** Номер открытия: другой проект пересоздаёт сцену, и камера берёт новый кадр. */
@@ -116,11 +117,20 @@ export function App() {
   const [historyStep, setHistoryStep] = useState(0);
   const [message, setMessage] = useState<string>();
   const [selectedRoomId, setSelectedRoomId] = useState<string>();
+  /** Фото, которое ждёт клика на плане, чтобы привязаться к стене или полу. */
+  const [bindingPhotoId, setBindingPhotoId] = useState<string>();
+  /** Фото в редакторе точек и клик на плане, которым его привязали. */
+  const [editing, setEditing] = useState<{ photoId: string; focus?: Point }>();
 
   const level = tracedLevel(layout);
   // Отмена может убрать выбранную комнату: тогда выбора нет.
   const selectedRoom =
     selectedRoomId === undefined ? undefined : findEntity(layout.rooms, selectedRoomId);
+  const editingPhoto = editing && findEntity(layout.photos, editing.photoId);
+  // Отмена убрала фото или его привязку: редактор закрывается и не всплывает от повтора.
+  if (editing && !editingPhoto?.anchor) {
+    setEditing(undefined);
+  }
   const underlay = Object.values(layout.underlays).find(({ levelId }) => levelId === level?.id);
   const traceTool: TraceTool | undefined =
     tool === 'walls'
@@ -131,7 +141,9 @@ export function App() {
           ? { kind: 'calibrate' }
           : tool === 'rooms'
             ? { kind: 'rooms' }
-            : undefined;
+            : tool === 'photos' && bindingPhotoId !== undefined
+              ? { kind: 'photos' }
+              : undefined;
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -161,6 +173,7 @@ export function App() {
     setTool(next);
     setMeasured(undefined);
     setMessage(undefined);
+    setBindingPhotoId(undefined);
   };
 
   /** Выполняет правку; отказ команды показывает подсказкой. */
@@ -189,8 +202,10 @@ export function App() {
     }
     try {
       await workspace.getState().newPlan(file, nameFromFile(file.name));
-    } catch {
-      setMessage('Не получилось открыть картинку');
+    } catch (error) {
+      setMessage(
+        error instanceof ImageFormatError ? error.message : 'Не получилось открыть картинку',
+      );
       return;
     }
     setTopDown(true);
@@ -275,6 +290,44 @@ export function App() {
     }
   };
 
+  const addPhotos = async (photos: File[]) => {
+    const failed = await workspace.getState().addPhotos(photos);
+    const reason = failed
+      .map(({ error }) => error)
+      .find((error) => error instanceof ImageFormatError || error instanceof StorageError);
+    setMessage(
+      failed.length === 0
+        ? undefined
+        : `Не добавлены: ${failed.map(({ name }) => name).join(', ')}. ${
+            reason instanceof Error ? reason.message : 'Файлы не открылись.'
+          }`,
+    );
+  };
+
+  /** Клик на плане привязывает фото к стороне стены у клика или к полу комнаты. */
+  const bindPhoto = (point: Point) => {
+    const photo =
+      bindingPhotoId === undefined ? undefined : findEntity(layout.photos, bindingPhotoId);
+    const surface = level && pickSurface(layout, level.id, point);
+    if (!photo) {
+      setBindingPhotoId(undefined);
+      return;
+    }
+    if (!surface) {
+      setMessage('Кликните у стены — фото привяжется к её стороне, или внутри комнаты — к полу');
+      return;
+    }
+    // Та же поверхность — точки остаются, другая — их координаты уже не годятся.
+    const anchor: PhotoAnchor = isSameSurface(photo.anchor, surface)
+      ? photo.anchor
+      : { ...surface, points: [] };
+    if (anchor === photo.anchor || execute(updatePhoto(photo.id, { anchor }))) {
+      setBindingPhotoId(undefined);
+      setMessage(undefined);
+      setEditing({ photoId: photo.id, focus: point });
+    }
+  };
+
   const calibrate = (length: number) => {
     if (underlay && measured && execute(calibrateUnderlay(underlay.id, ...measured, length))) {
       changeTool('walls');
@@ -325,7 +378,7 @@ export function App() {
                 setMeasured([a, b]);
                 setMessage(undefined);
               }}
-              onRoomClick={pickRoom}
+              onFloorClick={tool === 'photos' ? bindPhoto : pickRoom}
               onMiss={setMessage}
             />
           )}
@@ -386,7 +439,46 @@ export function App() {
             }}
           />
         )}
+        {tool === 'photos' && (
+          <PhotosPanel
+            layout={layout}
+            binding={bindingPhotoId}
+            onAdd={(photos) => {
+              void addPhotos(photos);
+            }}
+            onBind={(photoId) => {
+              setBindingPhotoId(photoId);
+              setMessage(
+                photoId &&
+                  'Кликните на плане у стены — фото её стороны, или внутри комнаты — фото пола.',
+              );
+            }}
+            onEdit={(photoId) => {
+              setMessage(undefined);
+              setEditing({ photoId });
+            }}
+            onRemove={(photoId) => {
+              execute(removePhoto(photoId));
+            }}
+          />
+        )}
       </Toolbar>
+      {editingPhoto?.anchor && (
+        <PhotoEditor
+          // Отмена и повтор могут сменить поверхность: скотч и выбор от прежней не годятся.
+          key={`${editingPhoto.id}:${surfaceKey(editingPhoto.anchor)}`}
+          layout={layout}
+          photo={editingPhoto}
+          anchor={editingPhoto.anchor}
+          file={files.get(editingPhoto.image)}
+          focus={editing?.focus}
+          message={message}
+          onChange={(anchor) => execute(updatePhoto(editingPhoto.id, { anchor }))}
+          onClose={() => {
+            setEditing(undefined);
+          }}
+        />
+      )}
       {issues.length > 0 && (
         <ul className="issues">
           {issues.map(({ code, entityId, message: text }) => (

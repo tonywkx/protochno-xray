@@ -216,6 +216,44 @@ export const CollectorSchema = z.strictObject({
   name: z.string().optional(),
 });
 
+// Фото стен и пола (ADR 0006): привязка к поверхности опорными точками для выпрямления.
+
+/** Точка на фото, пиксели: от верхнего левого угла, ось Y вниз. Дробная — ставится с увеличением. */
+export const PixelSchema = z.strictObject({
+  x: z.number(),
+  y: z.number(),
+});
+
+/**
+ * Привязка фото к стороне стены или полу этажа. Опорная точка — пиксель фото и то же место
+ * на поверхности. С четырёх точек, никакие три из которых не на одной прямой, фото выпрямляется.
+ */
+export const PhotoAnchorSchema = z.discriminatedUnion('surface', [
+  z.strictObject({
+    ...wallSurface,
+    /** `u` может выйти за края стены: грань продолжается соседней стеной на той же прямой. */
+    points: z.array(z.strictObject({ pixel: PixelSchema, at: UVPointSchema })),
+  }),
+  z.strictObject({
+    ...floorSurface,
+    points: z.array(z.strictObject({ pixel: PixelSchema, at: PointSchema })),
+  }),
+]);
+
+export const PhotoSchema = z.strictObject({
+  id: Id,
+  /** Id файла фото в хранилище проекта. */
+  image: Id,
+  /** Ширина фото, пиксели. */
+  width: z.int().positive(),
+  /** Высота фото, пиксели. */
+  height: z.int().positive(),
+  /** Имя исходного файла, например «IMG_1234.jpg». */
+  name: z.string().optional(),
+  /** Не задана — фото ещё не привязали. */
+  anchor: PhotoAnchorSchema.optional(),
+});
+
 export const LayoutSchema = z.strictObject({
   levels: z.record(Id, LevelSchema),
   vertices: z.record(Id, VertexSchema),
@@ -227,6 +265,7 @@ export const LayoutSchema = z.strictObject({
   routes: z.record(Id, RouteSchema),
   outlets: z.record(Id, OutletSchema),
   collectors: z.record(Id, CollectorSchema),
+  photos: z.record(Id, PhotoSchema),
 });
 
 export const VariantSchema = z.strictObject({
@@ -250,7 +289,7 @@ export const SiteSchema = z.strictObject({
 });
 
 /** Версия формата, которую пишет и читает приложение. Старые приводит к ней `migrateProject`. */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export const ProjectSchema = z.strictObject({
   schemaVersion: z.literal(SCHEMA_VERSION),
@@ -277,6 +316,9 @@ export type UVPoint = z.infer<typeof UVPointSchema>;
 export type Route = z.infer<typeof RouteSchema>;
 export type Outlet = z.infer<typeof OutletSchema>;
 export type Collector = z.infer<typeof CollectorSchema>;
+export type Pixel = z.infer<typeof PixelSchema>;
+export type PhotoAnchor = z.infer<typeof PhotoAnchorSchema>;
+export type Photo = z.infer<typeof PhotoSchema>;
 export type Layout = z.infer<typeof LayoutSchema>;
 export type Variant = z.infer<typeof VariantSchema>;
 export type Site = z.infer<typeof SiteSchema>;

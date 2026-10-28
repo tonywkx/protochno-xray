@@ -74,6 +74,7 @@ export function createStudioLayout(): Layout {
     routes: {},
     outlets: {},
     collectors: {},
+    photos: {},
   };
 }
 
@@ -140,7 +141,7 @@ export function createPlumbedStudioLayout(): Layout {
 
 export function createStudioProject(): Project {
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     id: 'project',
     name: 'Студия',
     site: { complex: 'ЖК Пример', geo: { lat: 56.85, lon: 53.2 }, planNorth: 0 },
@@ -153,15 +154,24 @@ export function createStudioProject(): Project {
 
 /** Студия в формате v1, до инженерного слоя: для тестов миграции. */
 export function createStudioProjectV1(): unknown {
+  return olderStudioProject(1, ['routes', 'outlets', 'collectors', 'photos']);
+}
+
+/** Студия в формате v2, до фото: для тестов миграции. */
+export function createStudioProjectV2(): unknown {
+  return olderStudioProject(2, ['photos']);
+}
+
+function olderStudioProject(schemaVersion: number, missing: readonly (keyof Layout)[]): unknown {
   const project = createStudioProject();
   const variants = Object.entries(project.variants).map(([id, variant]): [string, unknown] => {
     const layout: Partial<Layout> = { ...variant.layout };
-    delete layout.routes;
-    delete layout.outlets;
-    delete layout.collectors;
+    for (const key of missing) {
+      Reflect.deleteProperty(layout, key);
+    }
     return [id, { ...variant, layout }];
   });
-  return { ...project, schemaVersion: 1, variants: Object.fromEntries(variants) };
+  return { ...project, schemaVersion, variants: Object.fromEntries(variants) };
 }
 
 /** Раскладка из узлов и стен на одном этаже — для геометрических тестов. Толщина по умолчанию 200 мм. */
@@ -187,5 +197,6 @@ export function createWallLayout(
     routes: {},
     outlets: {},
     collectors: {},
+    photos: {},
   };
 }

@@ -1,4 +1,4 @@
-import { getEntity, validateProject, type Project } from '@pps/model';
+import { getEntity, SCHEMA_VERSION, validateProject, type Project } from '@pps/model';
 import { createStudioProject, createStudioProjectV1 } from '@pps/model/fixtures';
 import { describe, expect, it } from 'vitest';
 import { projectFileName, readProjectFile, writeProjectFile } from './project-file';
@@ -108,7 +108,10 @@ describe('файл проекта', () => {
         await replaceEntry(
           file,
           'project.json',
-          (project ?? '').replace('"schemaVersion":2', '"schemaVersion":3'),
+          (project ?? '').replace(
+            `"schemaVersion":${String(SCHEMA_VERSION)}`,
+            `"schemaVersion":${String(SCHEMA_VERSION + 1)}`,
+          ),
         ),
       ),
     ).rejects.toThrow('более новой версией');

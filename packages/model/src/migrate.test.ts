@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { migrateProject } from './migrate';
 import { ProjectSchema, SCHEMA_VERSION } from './schema';
-import { createStudioProject, createStudioProjectV1 } from './test-fixtures';
+import { createStudioProject, createStudioProjectV1, createStudioProjectV2 } from './test-fixtures';
 
 describe('migrateProject', () => {
-  it('приводит v1 к текущей версии: пустой инженерный слой в каждом варианте', () => {
+  it('приводит v1 к текущей версии: пустой инженерный слой и фото в каждом варианте', () => {
     const migrated = migrateProject(createStudioProjectV1());
+    expect(ProjectSchema.parse(migrated)).toEqual(createStudioProject());
+  });
+
+  it('приводит v2 к текущей версии: пустые фото в каждом варианте', () => {
+    const migrated = migrateProject(createStudioProjectV2());
     expect(ProjectSchema.parse(migrated)).toEqual(createStudioProject());
   });
 

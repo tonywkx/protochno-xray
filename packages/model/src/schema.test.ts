@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { getEntity } from './layout';
-import { ProjectSchema, type Layout, type Project } from './schema';
+import { ProjectSchema, SCHEMA_VERSION, type Layout, type Project } from './schema';
 import { createPlumbedStudioLayout, createStudioProject } from './test-fixtures';
 
 function baseLayout(project: Project): Layout {
@@ -87,7 +87,7 @@ describe('ProjectSchema', () => {
 
   it('отклоняет неизвестную версию схемы', () => {
     const result = parseChanged((project) => {
-      Object.assign(project, { schemaVersion: 3 });
+      Object.assign(project, { schemaVersion: SCHEMA_VERSION + 1 });
     });
     expect(result.success).toBe(false);
   });

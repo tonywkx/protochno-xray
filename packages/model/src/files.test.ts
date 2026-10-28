@@ -16,7 +16,7 @@ function underlay(id: string, image: string): Underlay {
 }
 
 describe('projectFileIds', () => {
-  it('собирает картинки подложек всех вариантов без повторов', () => {
+  it('собирает картинки подложек и фото всех вариантов без повторов', () => {
     const project = createStudioProject();
     const base = project.variants.base;
     if (!base) {
@@ -32,12 +32,16 @@ describe('projectFileIds', () => {
           layout: {
             ...base.layout,
             underlays: { a: underlay('a', 'plan'), b: underlay('b', 'attic') },
+            photos: {
+              p: { id: 'p', image: 'bathroom', width: 100, height: 100 },
+              q: { id: 'q', image: 'plan', width: 100, height: 100 },
+            },
           },
         },
       },
     };
 
-    expect(projectFileIds(withImages)).toEqual(new Set(['plan', 'attic']));
+    expect(projectFileIds(withImages)).toEqual(new Set(['plan', 'attic', 'bathroom']));
     expect(projectFileIds(project)).toEqual(new Set());
   });
 });

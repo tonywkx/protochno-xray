@@ -316,3 +316,34 @@ describe('разводка', () => {
     expect(problemsOf(layout)).toEqual(['missing-reference south']);
   });
 });
+
+describe('фото', () => {
+  it('сообщает о ненайденной стене и этаже привязки, точки за краем стены пропускает', () => {
+    const layout = createStudioLayout();
+    const photo = { image: 'img', width: 4000, height: 3000 };
+    layout.photos = {
+      loose: { ...photo, id: 'loose' },
+      wide: {
+        ...photo,
+        id: 'wide',
+        anchor: {
+          surface: 'wall',
+          wallId: 'south',
+          side: 'left',
+          points: [{ pixel: { x: 10, y: 10 }, at: { u: 9000, v: 2700 } }],
+        },
+      },
+      lost: {
+        ...photo,
+        id: 'lost',
+        anchor: { surface: 'wall', wallId: 'ghost', side: 'left', points: [] },
+      },
+      attic: {
+        ...photo,
+        id: 'attic',
+        anchor: { surface: 'floor', levelId: 'attic', points: [] },
+      },
+    };
+    expect(problemsOf(layout)).toEqual(['missing-reference lost', 'missing-reference attic']);
+  });
+});

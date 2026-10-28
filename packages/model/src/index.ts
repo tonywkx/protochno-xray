@@ -11,3 +11,5 @@ export * from './underlay';
 export * from './files';
 export * from './faces';
 export * from './migrate';
+export * from './homography';
+export * from './photos';

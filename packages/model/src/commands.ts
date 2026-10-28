@@ -24,6 +24,7 @@ import {
   CollectorSchema,
   OpeningSchema,
   OutletSchema,
+  PhotoSchema,
   RoomSchema,
   RouteSchema,
   UnderlaySchema,
@@ -33,6 +34,8 @@ import {
   type Layout,
   type Opening,
   type Outlet,
+  type Photo,
+  type PhotoAnchor,
   type Point,
   type Room,
   type RoomKind,
@@ -144,6 +147,7 @@ export function addWall({ levelId, start, end, height, ...rest }: AddWallParams)
  * Разделить стену новым узлом в `offset` мм от начального узла.
  * Первая часть сохраняет id стены, вторая получает новый. Проёмы переходят на свою часть,
  * узел встаёт в контуры комнат на этой стене. Делить сквозь проём нельзя.
+ * Фото остаются на первой части: их `u` продолжается за её край по той же прямой (ADR 0006).
  */
 export function splitWall(wallId: string, offset: number): Command {
   return (layout, context) => divideWall(layout, idSource(context), wallId, offset).patch;
@@ -235,8 +239,8 @@ export function placeUnderlay(draft: UnderlayDraft): Command {
 
 /**
  * Откалибровать масштаб подложки: отрезок `a`–`b` на плане на самом деле длиной `length` мм.
- * Подложка и всё на её этаже — узлы, проёмы, мебель, трассы, выводы и коллекторы —
- * растягиваются вокруг угла картинки, поэтому обводка остаётся на своих местах на картинке.
+ * Подложка и всё на её этаже — узлы, проёмы, мебель, трассы, выводы, коллекторы и опорные
+ * точки фото — растягиваются вокруг угла картинки, поэтому обводка остаётся на своих местах.
  * Толщины, высоты и размеры мебели и коллекторов не меняются.
  */
 export function calibrateUnderlay(underlayId: string, a: Point, b: Point, length: number): Command {
@@ -342,6 +346,16 @@ export function calibrateUnderlay(underlayId: string, a: Point, b: Point, length
         );
       }
     }
+    for (const photo of Object.values(layout.photos)) {
+      const { anchor } = photo;
+      if (anchor?.surface === 'floor' && anchor.levelId === levelId) {
+        const points = anchor.points.map((point) => ({ ...point, at: stretch(point.at) }));
+        changes.push(changed('photos', photo, { ...photo, anchor: { ...anchor, points } }));
+      } else if (anchor?.surface === 'wall' && wallLengths.has(anchor.wallId)) {
+        const points = anchor.points.map((point) => ({ ...point, at: stretchAlong(point.at) }));
+        changes.push(changed('photos', photo, { ...photo, anchor: { ...anchor, points } }));
+      }
+    }
     return changes;
   };
 }
@@ -396,6 +410,58 @@ export function removeCollector(collectorId: string): Command {
   return (layout) => [removed('collectors', requireEntity(layout.collectors, collectorId))];
 }
 
+// Фото стен и пола (ADR 0006).
+
+/** Фото без id: id выдаёт команда. */
+export type PhotoDraft = Omit<Photo, 'id'>;
+
+/** Добавить фото одним шагом истории. Файлы уже в хранилище проекта. */
+export function addPhotos(drafts: readonly PhotoDraft[]): Command {
+  return (layout, context) => {
+    const newId = idSource(context);
+    return drafts.map((draft) =>
+      added('photos', parsePhoto(layout, { ...draft, id: newId(layout.photos) })),
+    );
+  };
+}
+
+/** Поправить подпись или привязку фото; `anchor: undefined` снимает привязку. */
+export function updatePhoto(
+  photoId: string,
+  changes: Partial<Pick<Photo, 'name' | 'anchor'>>,
+): Command {
+  return (layout) => {
+    const photo = requireEntity(layout.photos, photoId);
+    const merged: Record<string, unknown> = { ...photo, ...changes, id: photo.id };
+    const next = parsePhoto(
+      layout,
+      Object.fromEntries(Object.entries(merged).filter(([, value]) => value !== undefined)),
+    );
+    return isSameJson(next, photo) ? [] : [changed('photos', photo, next)];
+  };
+}
+
+export function removePhoto(photoId: string): Command {
+  return (layout) => [removed('photos', requireEntity(layout.photos, photoId))];
+}
+
+/** Фото по схеме: поверхность привязки существует, опорные точки — в кадре. */
+function parsePhoto(layout: Layout, value: unknown): Photo {
+  const photo = parse(PhotoSchema, value);
+  if (photo.anchor) {
+    requireSurface(layout, photo.anchor);
+    const outside = photo.anchor.points.find(
+      ({ pixel: { x, y } }) => x < 0 || y < 0 || x > photo.width || y > photo.height,
+    );
+    if (outside) {
+      throw new CommandError(
+        `Точка (${String(outside.pixel.x)}, ${String(outside.pixel.y)}) за краем фото`,
+      );
+    }
+  }
+  return photo;
+}
+
 type EngineeringCollection = 'routes' | 'outlets' | 'collectors';
 
 /** Поля привязки к поверхности. */
@@ -446,8 +512,8 @@ function parseRoute(value: unknown): Route {
   return parse(RouteSchema, { ...route, points });
 }
 
-/** Стена или этаж под инженерной сущностью должны существовать. */
-function requireSurface(layout: Layout, entity: Route | Outlet | Collector): void {
+/** Стена или этаж под инженерной сущностью или привязкой фото должны существовать. */
+function requireSurface(layout: Layout, entity: Route | Outlet | Collector | PhotoAnchor): void {
   if (entity.surface === 'wall') {
     requireEntity(layout.walls, entity.wallId);
   } else {

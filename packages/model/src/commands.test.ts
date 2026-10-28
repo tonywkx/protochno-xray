@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   addCollector,
   addOutlet,
+  addPhotos,
   addRoom,
   addRoute,
   addWall,
@@ -12,21 +13,24 @@ import {
   placeUnderlay,
   removeCollector,
   removeOutlet,
+  removePhoto,
   removeRoom,
   removeRoute,
   splitWall,
   updateCollector,
   updateOutlet,
+  updatePhoto,
   updateRoom,
   updateRoute,
   type Command,
   type CommandContext,
+  type PhotoDraft,
   type RouteDraft,
   type UnderlayDraft,
 } from './commands';
 import { getEntity, roomAxialArea, wallLength } from './layout';
 import { applyPatch, invertPatch } from './patch';
-import type { Layout, Underlay } from './schema';
+import type { Layout, PhotoAnchor, Underlay } from './schema';
 import { createPlumbedStudioLayout, createStudioLayout, createWallLayout } from './test-fixtures';
 import { validateLayout } from './validate';
 
@@ -735,5 +739,95 @@ describe('выводы и коллекторы', () => {
   it('отказывает ставить коллектор без систем', () => {
     const command = updateCollector('manifold', { systems: [] });
     expect(() => command(createPlumbedStudioLayout(), sequentialIds())).toThrow(CommandError);
+  });
+});
+
+describe('фото', () => {
+  const draft: PhotoDraft = { image: 'img', width: 4000, height: 3000, name: 'IMG_0001.jpg' };
+  const wallAnchor: PhotoAnchor = {
+    surface: 'wall',
+    wallId: 'south',
+    side: 'left',
+    points: [
+      { pixel: { x: 300.5, y: 250 }, at: { u: 5900, v: 2700 } },
+      { pixel: { x: 3700, y: 400 }, at: { u: 100, v: 2700 } },
+    ],
+  };
+  const floorAnchor: PhotoAnchor = {
+    surface: 'floor',
+    levelId: 'first',
+    points: [{ pixel: { x: 2000, y: 1500 }, at: { x: 100, y: 3900 } }],
+  };
+
+  it('добавляет пачку фото одним патчем, привязку можно задать сразу', () => {
+    const next = run(
+      createStudioLayout(),
+      addPhotos([draft, { ...draft, image: 'img2', anchor: floorAnchor }]),
+    );
+    expect(next.photos).toEqual({
+      n1: { ...draft, id: 'n1' },
+      n2: { ...draft, id: 'n2', image: 'img2', anchor: floorAnchor },
+    });
+  });
+
+  it('привязывает, переносит точки и снимает привязку', () => {
+    const layout = run(createStudioLayout(), addPhotos([draft]));
+    const bound = run(layout, updatePhoto('n1', { anchor: wallAnchor }));
+    expect(bound.photos.n1).toEqual({ ...draft, id: 'n1', anchor: wallAnchor });
+
+    const moved = run(bound, updatePhoto('n1', { anchor: floorAnchor }));
+    expect(moved.photos.n1?.anchor).toEqual(floorAnchor);
+
+    const unbound = run(moved, updatePhoto('n1', { anchor: undefined, name: undefined }));
+    expect(unbound.photos.n1).toEqual({ id: 'n1', image: 'img', width: 4000, height: 3000 });
+    expect(updatePhoto('n1', { name: 'IMG_0001.jpg' })(layout, sequentialIds())).toEqual([]);
+  });
+
+  it('убирает фото', () => {
+    const layout = run(createStudioLayout(), addPhotos([draft]));
+    expect(run(layout, removePhoto('n1')).photos).toEqual({});
+  });
+
+  it.each([
+    ['стену, которой нет', { ...wallAnchor, wallId: 'nope' }],
+    ['этаж, которого нет', { ...floorAnchor, levelId: 'nope' }],
+    [
+      'точку за краем фото',
+      { ...floorAnchor, points: [{ pixel: { x: 4001, y: 10 }, at: { x: 0, y: 0 } }] },
+    ],
+    [
+      'дробные миллиметры',
+      { ...floorAnchor, points: [{ pixel: { x: 10, y: 10 }, at: { x: 0.5, y: 0 } }] },
+    ],
+  ])('отказывает в привязке на %s', (_, anchor) => {
+    const layout = run(createStudioLayout(), addPhotos([draft]));
+    expect(() => updatePhoto('n1', { anchor })(layout, sequentialIds())).toThrow(CommandError);
+    expect(() => addPhotos([{ ...draft, anchor }])(layout, sequentialIds())).toThrow(CommandError);
+  });
+
+  it('калибровка растягивает точки привязки на полу и вдоль стены, пиксели и высоты не трогает', () => {
+    const layout = run(
+      createStudioLayout(),
+      addPhotos([
+        { ...draft, anchor: wallAnchor },
+        { ...draft, anchor: floorAnchor },
+      ]),
+    );
+    layout.underlays.plan = planUnderlay();
+
+    const next = run(layout, calibrateUnderlay('plan', { x: 0, y: 0 }, { x: 6000, y: 0 }, 3000));
+    expect(next.photos.n1?.anchor?.points).toEqual([
+      { pixel: { x: 300.5, y: 250 }, at: { u: 2950, v: 2700 } },
+      { pixel: { x: 3700, y: 400 }, at: { u: 50, v: 2700 } },
+    ]);
+    expect(next.photos.n2?.anchor?.points).toEqual([
+      { pixel: { x: 2000, y: 1500 }, at: { x: 50, y: 3950 } },
+    ]);
+  });
+
+  it('деление стены оставляет фото на первой части: u продолжается по той же прямой', () => {
+    const layout = run(createStudioLayout(), addPhotos([{ ...draft, anchor: wallAnchor }]));
+    const next = run(layout, splitWall('south', 4000), sequentialIds());
+    expect(next.photos).toBe(layout.photos);
   });
 });

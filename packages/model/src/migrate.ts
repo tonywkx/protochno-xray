@@ -1,22 +1,29 @@
-// Миграции формата проекта (ADR 0001, пункт 10; ADR 0005, пункт 9). На вход — JSON как есть:
+// Миграции формата проекта (ADR 0001, пункт 10; ADR 0005, пункт 9; ADR 0006). На вход — JSON как есть:
 // проект из базы браузера или из файла. Миграция только достраивает формат, проверяет его схема.
 
 type Json = Record<string, unknown>;
 
 /** v1 → v2: инженерный слой, пустые словари в раскладке каждого варианта (ADR 0005). */
 function addEngineeringLayer(project: Json): Json {
+  return withLayouts(project, 2, { routes: {}, outlets: {}, collectors: {} });
+}
+
+/** v2 → v3: фото стен и пола, пустой словарь в раскладке каждого варианта (ADR 0006). */
+function addPhotos(project: Json): Json {
+  return withLayouts(project, 3, { photos: {} });
+}
+
+/** Проект версии `version`, в раскладке каждого варианта которого есть словари `added`. */
+function withLayouts(project: Json, version: number, added: Json): Json {
   const variants = isObject(project.variants) ? project.variants : {};
   return {
     ...project,
-    schemaVersion: 2,
+    schemaVersion: version,
     variants: Object.fromEntries(
       Object.entries(variants).map(([id, variant]) => [
         id,
         isObject(variant) && isObject(variant.layout)
-          ? {
-              ...variant,
-              layout: { routes: {}, outlets: {}, collectors: {}, ...variant.layout },
-            }
+          ? { ...variant, layout: { ...added, ...variant.layout } }
           : variant,
       ]),
     ),
@@ -24,7 +31,7 @@ function addEngineeringLayer(project: Json): Json {
 }
 
 /** Миграция из версии `index + 1` в следующую. */
-const MIGRATIONS: readonly ((project: Json) => Json)[] = [addEngineeringLayer];
+const MIGRATIONS: readonly ((project: Json) => Json)[] = [addEngineeringLayer, addPhotos];
 
 /**
  * Проект старой версии, приведённый к текущей. Текущую, будущую и неизвестную версию

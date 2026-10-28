@@ -85,6 +85,7 @@ export function validateLayout(layout: Layout): Issue[] {
   checkItems(layout, report);
   checkUnderlays(layout, report);
   checkEngineering(layout, report);
+  checkPhotos(layout, report);
 
   return issues;
 }
@@ -101,6 +102,7 @@ function checkKeys(layout: Layout, report: Report): void {
     layout.routes,
     layout.outlets,
     layout.collectors,
+    layout.photos,
   ];
   for (const entities of collections) {
     for (const [key, entity] of Object.entries(entities)) {
@@ -273,6 +275,20 @@ function checkItems(layout: Layout, report: Report): void {
 function checkUnderlays(layout: Layout, report: Report): void {
   for (const underlay of Object.values(layout.underlays)) {
     checkLevelRef(layout, underlay.id, underlay.levelId, report);
+  }
+}
+
+/**
+ * Привязка фото ссылается на существующую стену или этаж. Точки за краем стены законны:
+ * фото грани привязано к одной стене, а снимает соседние на той же прямой (ADR 0006).
+ */
+function checkPhotos(layout: Layout, report: Report): void {
+  for (const { id, anchor } of Object.values(layout.photos)) {
+    if (anchor?.surface === 'wall' && !findEntity(layout.walls, anchor.wallId)) {
+      report('missing-reference', id, `Стена ${anchor.wallId} не найдена`);
+    } else if (anchor?.surface === 'floor') {
+      checkLevelRef(layout, id, anchor.levelId, report);
+    }
   }
 }
 

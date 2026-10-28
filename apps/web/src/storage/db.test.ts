@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { getEntity, type Project } from '@pps/model';
-import { createStudioProject } from '@pps/model/fixtures';
+import { createStudioProject, createStudioProjectV1 } from '@pps/model/fixtures';
 import { IDBFactory } from 'fake-indexeddb';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -53,6 +53,12 @@ describe('база проектов', () => {
     expect(await opened?.files.get('plan')?.text()).toBe('png');
     expect(opened?.files.get('plan')?.type).toBe('image/png');
     expect(await openProject(db, 'missing', 2)).toBeUndefined();
+  });
+
+  it('приводит проект прошлой версии к текущей', async () => {
+    const old = createStudioProjectV1() as Project;
+    await replaceProject(db, { project: old, files: new Map() }, 1);
+    expect((await openProject(db, old.id, 2))?.project).toEqual(createStudioProject());
   });
 
   it('при открытии удаляет файлы, на которые проект больше не ссылается', async () => {

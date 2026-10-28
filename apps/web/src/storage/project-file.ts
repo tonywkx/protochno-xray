@@ -1,4 +1,11 @@
-import { findEntity, ProjectSchema, projectFileIds, type Project } from '@pps/model';
+import {
+  findEntity,
+  migrateProject,
+  ProjectSchema,
+  projectFileIds,
+  SCHEMA_VERSION,
+  type Project,
+} from '@pps/model';
 import { z } from 'zod';
 import { readZip, writeZip, ZipError } from './zip';
 
@@ -97,10 +104,10 @@ export async function readProjectFile(file: Blob): Promise<ProjectBundle> {
   }
 
   const json = await readJson(entries, PROJECT);
-  const parsed = ProjectSchema.safeParse(json);
+  const parsed = ProjectSchema.safeParse(migrateProject(json));
   if (!parsed.success) {
     const version = z.object({ schemaVersion: z.number() }).safeParse(json);
-    if (version.success && version.data.schemaVersion > 1) {
+    if (version.success && version.data.schemaVersion > SCHEMA_VERSION) {
       throw new ProjectFileError(NEWER);
     }
     const [issue] = parsed.error.issues;

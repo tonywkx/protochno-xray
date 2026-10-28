@@ -9,3 +9,5 @@ export * from './patch';
 export * from './commands';
 export * from './underlay';
 export * from './files';
+export * from './faces';
+export * from './migrate';

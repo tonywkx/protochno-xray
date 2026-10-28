@@ -9,7 +9,7 @@ import {
   scale,
   subtract,
 } from './geometry';
-import { findEntity, wallEndpoints } from './layout';
+import { findEntity, repeatsPrevious, wallEndpoints } from './layout';
 import {
   added,
   applyPatch,
@@ -17,20 +17,28 @@ import {
   composePatches,
   removed,
   type EntityChange,
+  type EntityOf,
   type Patch,
 } from './patch';
 import {
+  CollectorSchema,
   OpeningSchema,
+  OutletSchema,
   RoomSchema,
+  RouteSchema,
   UnderlaySchema,
   VertexSchema,
   WallSchema,
+  type Collector,
   type Layout,
   type Opening,
+  type Outlet,
   type Point,
   type Room,
   type RoomKind,
+  type Route,
   type Underlay,
+  type UVPoint,
   type Wall,
 } from './schema';
 import { wallFrame } from './walls';
@@ -227,9 +235,9 @@ export function placeUnderlay(draft: UnderlayDraft): Command {
 
 /**
  * Откалибровать масштаб подложки: отрезок `a`–`b` на плане на самом деле длиной `length` мм.
- * Подложка и всё на её этаже — узлы, проёмы, мебель — растягиваются вокруг угла картинки,
- * поэтому обводка остаётся на своих местах на картинке. Толщины, высоты и размеры мебели
- * не меняются.
+ * Подложка и всё на её этаже — узлы, проёмы, мебель, трассы, выводы и коллекторы —
+ * растягиваются вокруг угла картинки, поэтому обводка остаётся на своих местах на картинке.
+ * Толщины, высоты и размеры мебели и коллекторов не меняются.
  */
 export function calibrateUnderlay(underlayId: string, a: Point, b: Point, length: number): Command {
   return (layout) => {
@@ -303,8 +311,148 @@ export function calibrateUnderlay(underlayId: string, a: Point, b: Point, length
         changes.push(changed('items', item, { ...item, position: stretch(item.position) }));
       }
     }
+
+    // На стенах вдоль оси растягивается только `u`, высоты остаются.
+    const stretchAlong = ({ u, v }: UVPoint): UVPoint => ({ u: roundMillimeters(u * factor), v });
+    for (const route of Object.values(layout.routes)) {
+      if (route.surface === 'floor' && route.levelId === levelId) {
+        changes.push(changed('routes', route, { ...route, points: route.points.map(stretch) }));
+      } else if (route.surface === 'wall' && wallLengths.has(route.wallId)) {
+        changes.push(
+          changed('routes', route, { ...route, points: route.points.map(stretchAlong) }),
+        );
+      }
+    }
+    for (const outlet of Object.values(layout.outlets)) {
+      if (outlet.surface === 'floor' && outlet.levelId === levelId) {
+        changes.push(changed('outlets', outlet, { ...outlet, position: stretch(outlet.position) }));
+      } else if (outlet.surface === 'wall' && wallLengths.has(outlet.wallId)) {
+        changes.push(
+          changed('outlets', outlet, { ...outlet, position: stretchAlong(outlet.position) }),
+        );
+      }
+    }
+    for (const collector of Object.values(layout.collectors)) {
+      if (wallLengths.has(collector.wallId)) {
+        changes.push(
+          changed('collectors', collector, {
+            ...collector,
+            offset: roundMillimeters(collector.offset * factor),
+          }),
+        );
+      }
+    }
     return changes;
   };
+}
+
+// Инженерный слой (ADR 0005). Поле правки со значением undefined убирает необязательное поле.
+
+/** Трасса без id: id выдаёт команда. */
+export type RouteDraft = WithoutId<Route>;
+export type OutletDraft = WithoutId<Outlet>;
+export type CollectorDraft = Omit<Collector, 'id'>;
+
+/** Проложить трассу. Повторы соседних точек — двойной тап — схлопываются. */
+export function addRoute(draft: RouteDraft): Command {
+  return addOnSurface('routes', parseRoute, draft);
+}
+
+/** Поправить трассу: систему, диаметр, точки или поверхность. */
+export function updateRoute(routeId: string, changes: Partial<RouteDraft>): Command {
+  return updateOnSurface('routes', parseRoute, routeId, changes);
+}
+
+export function removeRoute(routeId: string): Command {
+  return (layout) => [removed('routes', requireEntity(layout.routes, routeId))];
+}
+
+export function addOutlet(draft: OutletDraft): Command {
+  return addOnSurface('outlets', (value) => parse(OutletSchema, value), draft);
+}
+
+export function updateOutlet(outletId: string, changes: Partial<OutletDraft>): Command {
+  return updateOnSurface('outlets', (value) => parse(OutletSchema, value), outletId, changes);
+}
+
+export function removeOutlet(outletId: string): Command {
+  return (layout) => [removed('outlets', requireEntity(layout.outlets, outletId))];
+}
+
+export function addCollector(draft: CollectorDraft): Command {
+  return addOnSurface('collectors', (value) => parse(CollectorSchema, value), draft);
+}
+
+export function updateCollector(collectorId: string, changes: Partial<CollectorDraft>): Command {
+  return updateOnSurface(
+    'collectors',
+    (value) => parse(CollectorSchema, value),
+    collectorId,
+    changes,
+  );
+}
+
+export function removeCollector(collectorId: string): Command {
+  return (layout) => [removed('collectors', requireEntity(layout.collectors, collectorId))];
+}
+
+type EngineeringCollection = 'routes' | 'outlets' | 'collectors';
+
+/** Поля привязки к поверхности. */
+const SURFACE_KEYS = new Set(['wallId', 'side', 'levelId']);
+
+function addOnSurface<C extends EngineeringCollection>(
+  collection: C,
+  parseEntity: (value: unknown) => EntityOf<C>,
+  draft: object,
+): Command {
+  return (layout, context) => {
+    const entity = parseEntity({ ...draft, id: idSource(context)(layout[collection]) });
+    requireSurface(layout, entity);
+    return [added(collection, entity)];
+  };
+}
+
+function updateOnSurface<C extends EngineeringCollection>(
+  collection: C,
+  parseEntity: (value: unknown) => EntityOf<C>,
+  id: string,
+  changes: object,
+): Command {
+  return (layout) => {
+    // TypeScript раскрывает Layout[C] в объединение словарей и теряет связь с C.
+    const entities = layout[collection] as Readonly<Record<string, EntityOf<C>>>;
+    const entity = requireEntity(entities, id);
+    // Со стены на пол и обратно: привязка к прежней поверхности не переносится.
+    const switches = 'surface' in changes && changes.surface !== entity.surface;
+    const kept = Object.entries(entity).filter(([key]) => !switches || !SURFACE_KEYS.has(key));
+    const merged: Record<string, unknown> = {
+      ...Object.fromEntries(kept),
+      ...changes,
+      id: entity.id,
+    };
+    const next = parseEntity(
+      Object.fromEntries(Object.entries(merged).filter(([, value]) => value !== undefined)),
+    );
+    requireSurface(layout, next);
+    return isSameJson(next, entity) ? [] : [changed(collection, entity, next)];
+  };
+}
+
+/** Трасса по схеме, без повторов соседних точек: отрезок нулевой длины ничего не значит. */
+function parseRoute(value: unknown): Route {
+  const route = parse(RouteSchema, value);
+  const points = route.points.filter((_, index) => !repeatsPrevious(route, index));
+  return parse(RouteSchema, { ...route, points });
+}
+
+/** Стена или этаж под инженерной сущностью должны существовать. */
+function requireSurface(layout: Layout, entity: Route | Outlet | Collector): void {
+  if (entity.surface === 'wall') {
+    requireEntity(layout.walls, entity.wallId);
+  } else {
+    requireEntity(layout.levels, entity.levelId);
+  }
 }
 
 function isWallPoint(ref: VertexRef): ref is WallPoint {
@@ -331,6 +479,7 @@ function divideWall(
   if (crossed) {
     throw new CommandError(`Точка деления попадает в проём ${crossed.id}`);
   }
+  const engineering = engineeringBeyond(layout, wallId, offset);
 
   // На наклонной стене точка округляется до миллиметра и чуть сходит с оси.
   const [start, end] = wallEndpoints(layout, wall);
@@ -346,6 +495,8 @@ function divideWall(
   const tail: Wall = { ...wall, id: newId(layout.walls), start: vertex.id };
   // Проёмы второй части отсчитываются от нового узла: проекция узла на ось стены.
   const splitAt = dot(subtract(vertex, frame.origin), frame.direction);
+  // На наклонной стене узел округлён: то, что начиналось в точке деления, не уходит за него.
+  const shift = (u: number) => Math.max(0, roundMillimeters(u - splitAt));
 
   const patch = [
     added('vertices', vertex),
@@ -364,8 +515,67 @@ function divideWall(
       const boundary = insertBetween(room, wall.start, wall.end, vertex.id);
       return boundary ? [changed('rooms', room, { ...room, boundary })] : [];
     }),
+    ...engineering.routes.map((route) =>
+      changed('routes', route, {
+        ...route,
+        wallId: tail.id,
+        points: route.points.map(({ u, v }) => ({ u: shift(u), v })),
+      }),
+    ),
+    ...engineering.outlets.map((outlet) =>
+      changed('outlets', outlet, {
+        ...outlet,
+        wallId: tail.id,
+        position: { ...outlet.position, u: shift(outlet.position.u) },
+      }),
+    ),
+    ...engineering.collectors.map((collector) =>
+      changed('collectors', collector, {
+        ...collector,
+        wallId: tail.id,
+        offset: shift(collector.offset),
+      }),
+    ),
   ];
   return { patch, vertexId: vertex.id };
+}
+
+type WallRoute = Extract<Route, { surface: 'wall' }>;
+type WallOutlet = Extract<Outlet, { surface: 'wall' }>;
+
+/**
+ * Трассы, выводы и коллекторы стены, которые при делении в `offset` уходят на вторую часть.
+ * Как и проём, трассу или коллектор поперёк точки деления не режем.
+ */
+function engineeringBeyond(
+  layout: Layout,
+  wallId: string,
+  offset: number,
+): { routes: WallRoute[]; outlets: WallOutlet[]; collectors: Collector[] } {
+  const isBeyond = (entity: string, from: number, to: number): boolean => {
+    if (from < offset && offset < to) {
+      throw new CommandError(`Точка деления попадает на ${entity}`);
+    }
+    return from >= offset;
+  };
+  return {
+    routes: Object.values(layout.routes).filter((route): route is WallRoute => {
+      if (route.surface !== 'wall' || route.wallId !== wallId) {
+        return false;
+      }
+      const along = route.points.map(({ u }) => u);
+      return isBeyond(`трассу ${route.id}`, Math.min(...along), Math.max(...along));
+    }),
+    outlets: Object.values(layout.outlets).filter(
+      (outlet): outlet is WallOutlet =>
+        outlet.surface === 'wall' && outlet.wallId === wallId && outlet.position.u >= offset,
+    ),
+    collectors: Object.values(layout.collectors).filter(
+      (collector) =>
+        collector.wallId === wallId &&
+        isBeyond(`коллектор ${collector.id}`, collector.offset, collector.offset + collector.width),
+    ),
+  };
 }
 
 function requireEntity<T>(entities: Readonly<Record<string, T>>, id: string): T {
@@ -390,6 +600,26 @@ function idSource(context: CommandContext) {
     issued.add(id);
     return id;
   };
+}
+
+/** Равны ли значения JSON по содержимому, без учёта порядка ключей. */
+function isSameJson(a: unknown, b: unknown): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) {
+    return false;
+  }
+  if (Array.isArray(a) !== Array.isArray(b)) {
+    return false;
+  }
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  return (
+    keys.length === Object.keys(right).length &&
+    keys.every((key) => Object.hasOwn(right, key) && isSameJson(left[key], right[key]))
+  );
 }
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {

@@ -1,5 +1,5 @@
-import { distance, polygonArea } from './geometry';
-import type { Layout, Level, Room, Vertex, Wall } from './schema';
+import { distance, isSamePoint, polygonArea } from './geometry';
+import type { Layout, Level, Room, Route, Vertex, Wall } from './schema';
 
 // Производные величины раскладки. Функции рассчитаны на модель без проблем
 // по validateLayout: битая ссылка здесь — ошибка программы, а не данных.
@@ -61,4 +61,19 @@ export function roomPolygon(layout: Layout, room: Room): Vertex[] {
 /** Площадь комнаты по осям стен, мм². Больше чистой площади на половину толщины стен по периметру. */
 export function roomAxialArea(layout: Layout, room: Room): number {
   return polygonArea(roomPolygon(layout, room));
+}
+
+/** Совпадает ли точка трассы с предыдущей: между ними отрезок нулевой длины. */
+export function repeatsPrevious(route: Route, index: number): boolean {
+  if (route.surface === 'wall') {
+    const [previous, point] = [route.points[index - 1], route.points[index]];
+    return (
+      previous !== undefined &&
+      point !== undefined &&
+      previous.u === point.u &&
+      previous.v === point.v
+    );
+  }
+  const [previous, point] = [route.points[index - 1], route.points[index]];
+  return previous !== undefined && point !== undefined && isSamePoint(previous, point);
 }

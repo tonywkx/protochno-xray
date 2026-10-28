@@ -1,5 +1,5 @@
 import { getEntity, validateProject, type Project } from '@pps/model';
-import { createStudioProject } from '@pps/model/fixtures';
+import { createStudioProject, createStudioProjectV1 } from '@pps/model/fixtures';
 import { describe, expect, it } from 'vitest';
 import { projectFileName, readProjectFile, writeProjectFile } from './project-file';
 import { readZip, writeZip } from './zip';
@@ -108,7 +108,7 @@ describe('файл проекта', () => {
         await replaceEntry(
           file,
           'project.json',
-          (project ?? '').replace('"schemaVersion":1', '"schemaVersion":2'),
+          (project ?? '').replace('"schemaVersion":2', '"schemaVersion":3'),
         ),
       ),
     ).rejects.toThrow('более новой версией');
@@ -116,6 +116,12 @@ describe('файл проекта', () => {
       readProjectFile(await replaceEntry(file, 'project.json', '{"schemaVersion":1}')),
     ).rejects.toThrow('Проект в файле не по формату');
     await expect(readProjectFile(new Blob(['не архив']))).rejects.toThrow('Это не архив проекта');
+  });
+
+  it('приводит проект прошлой версии к текущей', async () => {
+    const file = await writeProjectFile({ project: createStudioProject(), files: new Map() });
+    const old = await replaceEntry(file, 'project.json', JSON.stringify(createStudioProjectV1()));
+    expect((await readProjectFile(old)).project).toEqual(createStudioProject());
   });
 
   it('открывает проект с нарушенными инвариантами', async () => {

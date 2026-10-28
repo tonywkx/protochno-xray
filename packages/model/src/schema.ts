@@ -142,6 +142,80 @@ export const UnderlaySchema = z.strictObject({
   scale: z.number().positive(),
 });
 
+// Инженерный слой (ADR 0005): трассы, выводы и коллекторы на стороне стены или на полу.
+
+/** ХВС, ГВС, канализация, отопление, тёплый пол. */
+export const EngineeringSystemSchema = z.enum([
+  'cold-water',
+  'hot-water',
+  'sewer',
+  'heating',
+  'floor-heating',
+]);
+
+/** Точка на стороне стены: `u` вдоль оси от начального узла, `v` вверх от чистого пола, ниже нуля — в стяжке. */
+export const UVPointSchema = z.strictObject({
+  u: Millimeters,
+  v: Millimeters,
+});
+
+const engineeringFields = {
+  id: Id,
+  system: EngineeringSystemSchema,
+  /** Наружный диаметр трубы. Не задан — неизвестен. */
+  diameter: PositiveMillimeters.optional(),
+};
+
+const wallSurface = {
+  surface: z.literal('wall'),
+  wallId: Id,
+  side: WallSideSchema,
+};
+
+/** Пол этажа, точки — в координатах плана. */
+const floorSurface = {
+  surface: z.literal('floor'),
+  levelId: Id,
+};
+
+/** Трасса — ломаная на одной поверхности. Переход со стены на пол — две трассы. */
+export const RouteSchema = z.discriminatedUnion('surface', [
+  z.strictObject({ ...engineeringFields, ...wallSurface, points: z.array(UVPointSchema).min(2) }),
+  z.strictObject({ ...engineeringFields, ...floorSurface, points: z.array(PointSchema).min(2) }),
+]);
+
+/** Вывод — место, где труба выходит из стены или пола к прибору. */
+export const OutletSchema = z.discriminatedUnion('surface', [
+  z.strictObject({
+    ...engineeringFields,
+    ...wallSurface,
+    position: UVPointSchema,
+    /** Подпись, например «Стиральная машина». */
+    name: z.string().optional(),
+  }),
+  z.strictObject({
+    ...engineeringFields,
+    ...floorSurface,
+    position: PointSchema,
+    name: z.string().optional(),
+  }),
+]);
+
+/** Коллектор или его шкаф — прямоугольник на стороне стены. */
+export const CollectorSchema = z.strictObject({
+  id: Id,
+  ...wallSurface,
+  /** Системы, которые расходятся от коллектора. */
+  systems: z.array(EngineeringSystemSchema).min(1),
+  /** От начального узла стены до ближнего края по оси, как `u`. */
+  offset: Millimeters,
+  width: PositiveMillimeters,
+  /** Низ над чистым полом. */
+  elevation: NonNegativeMillimeters,
+  height: PositiveMillimeters,
+  name: z.string().optional(),
+});
+
 export const LayoutSchema = z.strictObject({
   levels: z.record(Id, LevelSchema),
   vertices: z.record(Id, VertexSchema),
@@ -150,6 +224,9 @@ export const LayoutSchema = z.strictObject({
   rooms: z.record(Id, RoomSchema),
   items: z.record(Id, ItemSchema),
   underlays: z.record(Id, UnderlaySchema),
+  routes: z.record(Id, RouteSchema),
+  outlets: z.record(Id, OutletSchema),
+  collectors: z.record(Id, CollectorSchema),
 });
 
 export const VariantSchema = z.strictObject({
@@ -172,8 +249,11 @@ export const SiteSchema = z.strictObject({
   planNorth: Degrees,
 });
 
+/** Версия формата, которую пишет и читает приложение. Старые приводит к ней `migrateProject`. */
+export const SCHEMA_VERSION = 2;
+
 export const ProjectSchema = z.strictObject({
-  schemaVersion: z.literal(1),
+  schemaVersion: z.literal(SCHEMA_VERSION),
   id: Id,
   name: z.string(),
   site: SiteSchema,
@@ -192,6 +272,11 @@ export type RoomKind = z.infer<typeof RoomKindSchema>;
 export type Room = z.infer<typeof RoomSchema>;
 export type Item = z.infer<typeof ItemSchema>;
 export type Underlay = z.infer<typeof UnderlaySchema>;
+export type EngineeringSystem = z.infer<typeof EngineeringSystemSchema>;
+export type UVPoint = z.infer<typeof UVPointSchema>;
+export type Route = z.infer<typeof RouteSchema>;
+export type Outlet = z.infer<typeof OutletSchema>;
+export type Collector = z.infer<typeof CollectorSchema>;
 export type Layout = z.infer<typeof LayoutSchema>;
 export type Variant = z.infer<typeof VariantSchema>;
 export type Site = z.infer<typeof SiteSchema>;

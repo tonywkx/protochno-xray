@@ -1,4 +1,10 @@
-import { getEntity, type CommandContext, type Layout, type Project } from '@pps/model';
+import {
+  getEntity,
+  SCHEMA_VERSION,
+  type CommandContext,
+  type Layout,
+  type Project,
+} from '@pps/model';
 import { createStudioProject } from '@pps/model/fixtures';
 import { createPlanLayout, type PlanImage } from './new-plan';
 
@@ -32,7 +38,7 @@ export function createPlanProject(
   const id = context.newId();
   const variantId = context.newId();
   return {
-    schemaVersion: 1,
+    schemaVersion: SCHEMA_VERSION,
     id,
     name,
     site: { planNorth: 0 },

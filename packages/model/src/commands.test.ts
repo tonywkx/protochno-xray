@@ -1,23 +1,33 @@
 import { describe, expect, it } from 'vitest';
 import {
+  addCollector,
+  addOutlet,
   addRoom,
+  addRoute,
   addWall,
   calibrateUnderlay,
   CommandError,
   moveVertex,
   placeOpening,
   placeUnderlay,
+  removeCollector,
+  removeOutlet,
   removeRoom,
+  removeRoute,
   splitWall,
+  updateCollector,
+  updateOutlet,
   updateRoom,
+  updateRoute,
   type Command,
   type CommandContext,
+  type RouteDraft,
   type UnderlayDraft,
 } from './commands';
 import { getEntity, roomAxialArea, wallLength } from './layout';
 import { applyPatch, invertPatch } from './patch';
 import type { Layout, Underlay } from './schema';
-import { createStudioLayout, createWallLayout } from './test-fixtures';
+import { createPlumbedStudioLayout, createStudioLayout, createWallLayout } from './test-fixtures';
 import { validateLayout } from './validate';
 
 /** Предсказуемые id: n1, n2, … */
@@ -484,5 +494,246 @@ describe('calibrateUnderlay', () => {
   ])('отказывает: %s', (_, underlayId, b, length) => {
     const command = calibrateUnderlay(underlayId, { x: 100, y: 100 }, b, length);
     expect(() => command(studioWithUnderlay(), sequentialIds())).toThrow(CommandError);
+  });
+});
+
+describe('calibrateUnderlay и разводка', () => {
+  it('растягивает точки на полу и вдоль стен, а высоты и размеры оставляет', () => {
+    const layout = createPlumbedStudioLayout();
+    layout.underlays.plan = planUnderlay();
+
+    const next = run(layout, calibrateUnderlay('plan', { x: 0, y: 0 }, { x: 6000, y: 0 }, 3000));
+    expect(getEntity(next.routes, 'screed').points).toEqual([
+      { x: 2950, y: 2650 },
+      { x: 2250, y: 2650 },
+      { x: 2250, y: 2050 },
+    ]);
+    expect(getEntity(next.routes, 'riser').points).toEqual([
+      { u: 2250, v: -60 },
+      { u: 2250, v: 600 },
+    ]);
+    expect(next.outlets.washer).toMatchObject({ position: { u: 2250, v: 600 } });
+    expect(next.collectors.manifold).toMatchObject({ offset: 500, width: 500, elevation: 300 });
+    expect(codes(next)).toEqual([]);
+  });
+});
+
+describe('splitWall и разводка', () => {
+  it.each([
+    ['переносит на вторую часть', 4000, 'n2', 500],
+    ['оставляет на первой части', 5000, 'south', 4500],
+  ])('%s трассы и выводы', (_, offset, wallId, u) => {
+    const next = run(createPlumbedStudioLayout(), splitWall('south', offset));
+    expect(next.routes.riser).toMatchObject({
+      wallId,
+      points: [
+        { u, v: -60 },
+        { u, v: 600 },
+      ],
+    });
+    expect(next.outlets.washer).toMatchObject({ wallId, position: { u, v: 600 } });
+    expect(codes(next)).toEqual([]);
+  });
+
+  it('не уводит в минус то, что начиналось в точке деления наклонной стены', () => {
+    const layout = createWallLayout({ p: [0, 0], q: [1000, 3000] }, { w: ['p', 'q'] });
+    layout.outlets.tap = {
+      id: 'tap',
+      system: 'cold-water',
+      surface: 'wall',
+      wallId: 'w',
+      side: 'left',
+      position: { u: 1000, v: 500 },
+    };
+    const next = run(layout, splitWall('w', 1000));
+    expect(next.outlets.tap).toMatchObject({ wallId: 'n2', position: { u: 0, v: 500 } });
+  });
+
+  it('переносит коллектор на вторую часть', () => {
+    const next = run(createPlumbedStudioLayout(), splitWall('east', 800));
+    expect(next.collectors.manifold).toMatchObject({ wallId: 'n2', offset: 200 });
+  });
+
+  it.each([
+    ['трассу', 'south', 4200],
+    ['коллектор', 'east', 1200],
+  ])('отказывает резать %s поперёк', (_, wallId, offset) => {
+    const layout = createPlumbedStudioLayout();
+    layout.routes.hot = {
+      id: 'hot',
+      system: 'hot-water',
+      surface: 'wall',
+      wallId: 'south',
+      side: 'left',
+      points: [
+        { u: 3800, v: 300 },
+        { u: 5200, v: 300 },
+      ],
+    };
+    expect(() => splitWall(wallId, offset)(layout, sequentialIds())).toThrow(CommandError);
+  });
+});
+
+describe('трассы', () => {
+  const draft: RouteDraft = {
+    system: 'sewer',
+    diameter: 50,
+    surface: 'wall',
+    wallId: 'west',
+    side: 'left',
+    points: [
+      { u: 1000, v: 0 },
+      { u: 1000, v: 0 },
+      { u: 2000, v: 0 },
+    ],
+  };
+
+  it('прокладывает трассу и схлопывает повтор соседней точки', () => {
+    const next = run(createStudioLayout(), addRoute(draft));
+    expect(next.routes.n1).toEqual({
+      ...draft,
+      id: 'n1',
+      points: [
+        { u: 1000, v: 0 },
+        { u: 2000, v: 0 },
+      ],
+    });
+    expect(codes(next)).toEqual([]);
+  });
+
+  it.each<[string, Partial<RouteDraft>]>([
+    [
+      'трассу из одной точки',
+      {
+        points: [
+          { u: 1000, v: 0 },
+          { u: 1000, v: 0 },
+        ],
+      },
+    ],
+    ['трассу на несуществующей стене', { wallId: 'missing' }],
+    [
+      'точки плана на стене',
+      {
+        points: [
+          { x: 0, y: 0 },
+          { x: 1000, y: 0 },
+        ],
+      },
+    ],
+    [
+      'дробные миллиметры',
+      {
+        points: [
+          { u: 0, v: 0 },
+          { u: 0.5, v: 0 },
+        ],
+      },
+    ],
+  ])('отказывает класть %s', (_, changes) => {
+    const command = addRoute({ ...draft, ...changes } as RouteDraft);
+    expect(() => command(createStudioLayout(), sequentialIds())).toThrow(CommandError);
+  });
+
+  it('правит точки и убирает диаметр', () => {
+    const points = [
+      { u: 4400, v: 0 },
+      { u: 4400, v: 700 },
+    ];
+    const next = run(
+      createPlumbedStudioLayout(),
+      updateRoute('riser', { diameter: undefined, points }),
+    );
+    const riser = getEntity(next.routes, 'riser');
+    expect(riser).toMatchObject({ id: 'riser', system: 'cold-water', points });
+    expect(riser).not.toHaveProperty('diameter');
+  });
+
+  it('возвращает пустой патч, если ничего не изменилось', () => {
+    const command = updateRoute('riser', {
+      system: 'cold-water',
+      points: [
+        { v: -60, u: 4500 },
+        { u: 4500, v: 600 },
+      ],
+    });
+    expect(command(createPlumbedStudioLayout(), sequentialIds())).toEqual([]);
+  });
+
+  it('переносит трассу со стены на пол без прежней привязки', () => {
+    const points = [
+      { x: 4500, y: 100 },
+      { x: 4500, y: 900 },
+    ];
+    const next = run(
+      createPlumbedStudioLayout(),
+      updateRoute('riser', { surface: 'floor', levelId: 'first', points }),
+    );
+    expect(next.routes.riser).toEqual({
+      id: 'riser',
+      system: 'cold-water',
+      diameter: 20,
+      surface: 'floor',
+      levelId: 'first',
+      points,
+    });
+  });
+
+  it('отказывает переносить трассу на несуществующий этаж', () => {
+    const command = updateRoute('screed', { levelId: 'attic' });
+    expect(() => command(createPlumbedStudioLayout(), sequentialIds())).toThrow(CommandError);
+  });
+
+  it('убирает трассу', () => {
+    const next = run(createPlumbedStudioLayout(), removeRoute('riser'));
+    expect(Object.keys(next.routes)).toEqual(['screed']);
+  });
+});
+
+describe('выводы и коллекторы', () => {
+  it('ставит, правит и убирает вывод', () => {
+    const placed = run(
+      createStudioLayout(),
+      addOutlet({
+        system: 'heating',
+        diameter: 16,
+        surface: 'floor',
+        levelId: 'first',
+        position: { x: 3000, y: 200 },
+        name: 'Радиатор',
+      }),
+    );
+    expect(placed.outlets.n1).toMatchObject({ id: 'n1', name: 'Радиатор' });
+
+    const renamed = run(placed, updateOutlet('n1', { name: undefined }));
+    expect(renamed.outlets.n1).not.toHaveProperty('name');
+    expect(run(renamed, removeOutlet('n1')).outlets).toEqual({});
+  });
+
+  it('ставит, правит и убирает коллектор', () => {
+    const placed = run(
+      createStudioLayout(),
+      addCollector({
+        surface: 'wall',
+        wallId: 'north',
+        side: 'left',
+        systems: ['heating'],
+        offset: 3000,
+        width: 600,
+        elevation: 200,
+        height: 700,
+      }),
+    );
+    expect(placed.collectors.n1).toMatchObject({ id: 'n1', systems: ['heating'] });
+    expect(codes(placed)).toEqual([]);
+
+    const moved = run(placed, updateCollector('n1', { offset: 3500 }));
+    expect(moved.collectors.n1).toMatchObject({ offset: 3500 });
+    expect(run(moved, removeCollector('n1')).collectors).toEqual({});
+  });
+
+  it('отказывает ставить коллектор без систем', () => {
+    const command = updateCollector('manifold', { systems: [] });
+    expect(() => command(createPlumbedStudioLayout(), sequentialIds())).toThrow(CommandError);
   });
 });

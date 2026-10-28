@@ -71,12 +71,76 @@ export function createStudioLayout(): Layout {
       },
     },
     underlays: {},
+    routes: {},
+    outlets: {},
+    collectors: {},
+  };
+}
+
+/**
+ * Студия с разводкой. Внутренние грани студии — левые стороны стен.
+ * Холодная вода приходит от коллектора на восточной стене по полу и поднимается
+ * по южной стене к выводу под стиральную машину.
+ */
+export function createPlumbedStudioLayout(): Layout {
+  return {
+    ...createStudioLayout(),
+    routes: {
+      riser: {
+        id: 'riser',
+        system: 'cold-water',
+        diameter: 20,
+        surface: 'wall',
+        wallId: 'south',
+        side: 'left',
+        points: [
+          { u: 4500, v: -60 },
+          { u: 4500, v: 600 },
+        ],
+      },
+      screed: {
+        id: 'screed',
+        system: 'cold-water',
+        diameter: 20,
+        surface: 'floor',
+        levelId: 'first',
+        points: [
+          { x: 5900, y: 1300 },
+          { x: 4500, y: 1300 },
+          { x: 4500, y: 100 },
+        ],
+      },
+    },
+    outlets: {
+      washer: {
+        id: 'washer',
+        system: 'cold-water',
+        surface: 'wall',
+        wallId: 'south',
+        side: 'left',
+        position: { u: 4500, v: 600 },
+        name: 'Стиральная машина',
+      },
+    },
+    collectors: {
+      manifold: {
+        id: 'manifold',
+        surface: 'wall',
+        wallId: 'east',
+        side: 'left',
+        systems: ['cold-water', 'hot-water'],
+        offset: 1000,
+        width: 500,
+        elevation: 300,
+        height: 600,
+      },
+    },
   };
 }
 
 export function createStudioProject(): Project {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     id: 'project',
     name: 'Студия',
     site: { complex: 'ЖК Пример', geo: { lat: 56.85, lon: 53.2 }, planNorth: 0 },
@@ -85,6 +149,19 @@ export function createStudioProject(): Project {
       base: { id: 'base', name: 'Как в планировке', layout: createStudioLayout() },
     },
   };
+}
+
+/** Студия в формате v1, до инженерного слоя: для тестов миграции. */
+export function createStudioProjectV1(): unknown {
+  const project = createStudioProject();
+  const variants = Object.entries(project.variants).map(([id, variant]): [string, unknown] => {
+    const layout: Partial<Layout> = { ...variant.layout };
+    delete layout.routes;
+    delete layout.outlets;
+    delete layout.collectors;
+    return [id, { ...variant, layout }];
+  });
+  return { ...project, schemaVersion: 1, variants: Object.fromEntries(variants) };
 }
 
 /** Раскладка из узлов и стен на одном этаже — для геометрических тестов. Толщина по умолчанию 200 мм. */
@@ -107,5 +184,8 @@ export function createWallLayout(
     rooms: {},
     items: {},
     underlays: {},
+    routes: {},
+    outlets: {},
+    collectors: {},
   };
 }

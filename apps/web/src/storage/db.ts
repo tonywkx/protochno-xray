@@ -1,4 +1,4 @@
-import { projectFileIds, type Project } from '@pps/model';
+import { migrateProject, projectFileIds, type Project } from '@pps/model';
 import type { ProjectBundle } from './project-file';
 
 // Проекты и их файлы в IndexedDB браузера (ADR 0004).
@@ -158,8 +158,10 @@ export async function openProject(
     if (!stored) {
       return undefined;
     }
-    await request(projects.put({ ...stored, openedAt: now }));
-    const used = projectFileIds(stored.project);
+    // Проект могла записать прошлая версия приложения: приводим его к текущему формату.
+    const project = migrateProject(stored.project) as Project;
+    await request(projects.put({ ...stored, project, openedAt: now }));
+    const used = projectFileIds(project);
     const records = (await request(store.getAll(projectFiles(id)))) as FileRecord[];
     const files = new Map<string, Blob>();
     for (const record of records) {
@@ -169,7 +171,7 @@ export async function openProject(
         await request(store.delete([id, record.id]));
       }
     }
-    return { project: stored.project, files, updatedAt: stored.updatedAt };
+    return { project, files, updatedAt: stored.updatedAt };
   });
 }
 

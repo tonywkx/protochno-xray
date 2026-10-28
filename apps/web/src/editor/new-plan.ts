@@ -26,6 +26,9 @@ export function createPlanLayout(image: PlanImage, context: CommandContext): Lay
     rooms: {},
     items: {},
     underlays: {},
+    routes: {},
+    outlets: {},
+    collectors: {},
   };
   const scale = UNCALIBRATED_WIDTH / image.width;
   const underlay = placeUnderlay({

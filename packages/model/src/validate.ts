@@ -1,14 +1,24 @@
+import { sideRange } from './faces';
 import {
   cyclicPairs,
   distance,
   isInsideSegment,
   isSelfIntersecting,
   polygonArea,
+  roundMillimeters,
   signedArea,
 } from './geometry';
-import { findEntity, roomPolygon, wallEndpoints, wallHeight, wallLength } from './layout';
+import {
+  findEntity,
+  repeatsPrevious,
+  roomPolygon,
+  wallEndpoints,
+  wallHeight,
+  wallLength,
+} from './layout';
 import { roomInnerPolygon } from './rooms';
-import type { Layout, Opening, Project, Room, Vertex, Wall } from './schema';
+import type { Layout, Opening, Project, Room, Vertex, Wall, WallSide } from './schema';
+import { wallFootprints, wallFrame, type WallFootprint } from './walls';
 
 // Инварианты, которые не выразить схемой: ссылки между сущностями и геометрия.
 // Проблемы возвращаются списком — редактор показывает их как предупреждения.
@@ -23,7 +33,9 @@ export type IssueCode =
   | 'opening-out-of-wall'
   | 'openings-overlap'
   | 'degenerate-room'
-  | 'room-skips-vertex';
+  | 'room-skips-vertex'
+  | 'out-of-wall'
+  | 'degenerate-route';
 
 export interface Issue {
   code: IssueCode;
@@ -72,6 +84,7 @@ export function validateLayout(layout: Layout): Issue[] {
   checkRooms(layout, report);
   checkItems(layout, report);
   checkUnderlays(layout, report);
+  checkEngineering(layout, report);
 
   return issues;
 }
@@ -85,6 +98,9 @@ function checkKeys(layout: Layout, report: Report): void {
     layout.rooms,
     layout.items,
     layout.underlays,
+    layout.routes,
+    layout.outlets,
+    layout.collectors,
   ];
   for (const entities of collections) {
     for (const [key, entity] of Object.entries(entities)) {
@@ -258,6 +274,84 @@ function checkUnderlays(layout: Layout, report: Report): void {
   for (const underlay of Object.values(layout.underlays)) {
     checkLevelRef(layout, underlay.id, underlay.levelId, report);
   }
+}
+
+/** Участок стороны стены: края вдоль оси и по высоте, мм. */
+interface WallPatch {
+  wallId: string;
+  side: WallSide;
+  along: readonly number[];
+  heights: readonly number[];
+}
+
+function checkEngineering(layout: Layout, report: Report): void {
+  // Контуры только по стенам с целыми ссылками: о битых уже сообщила checkWalls.
+  const measurable = Object.values(layout.walls).filter((wall) => isMeasurable(layout, wall));
+  const footprints = wallFootprints({
+    ...layout,
+    walls: Object.fromEntries(measurable.map((wall) => [wall.id, wall])),
+  });
+  const checkWallPatch = (entityId: string, patch: WallPatch, message: string): void => {
+    const wall = findEntity(layout.walls, patch.wallId);
+    if (!wall) {
+      report('missing-reference', entityId, `Стена ${patch.wallId} не найдена`);
+      return;
+    }
+    const footprint = footprints.get(wall.id);
+    if (footprint && !fitsWall(layout, wall, footprint, patch)) {
+      report('out-of-wall', entityId, message);
+    }
+  };
+
+  for (const route of Object.values(layout.routes)) {
+    if (route.surface === 'wall') {
+      checkWallPatch(
+        route.id,
+        {
+          ...route,
+          along: route.points.map(({ u }) => u),
+          heights: route.points.map(({ v }) => v),
+        },
+        'Трасса выходит за грань стены',
+      );
+    } else {
+      checkLevelRef(layout, route.id, route.levelId, report);
+    }
+    if (route.points.some((_, index) => repeatsPrevious(route, index))) {
+      report('degenerate-route', route.id, 'У трассы отрезок нулевой длины');
+    }
+  }
+
+  for (const outlet of Object.values(layout.outlets)) {
+    if (outlet.surface === 'wall') {
+      const { u, v } = outlet.position;
+      checkWallPatch(outlet.id, { ...outlet, along: [u], heights: [v] }, 'Вывод за гранью стены');
+    } else {
+      checkLevelRef(layout, outlet.id, outlet.levelId, report);
+    }
+  }
+
+  for (const collector of Object.values(layout.collectors)) {
+    const { offset, width, elevation, height } = collector;
+    checkWallPatch(
+      collector.id,
+      { ...collector, along: [offset, offset + width], heights: [elevation, elevation + height] },
+      'Коллектор выходит за грань стены',
+    );
+  }
+}
+
+/**
+ * Лежит ли участок на стороне стены: вдоль оси — между углами её контура, по высоте — не выше
+ * стены. Ниже чистого пола — стяжка, туда трубы уходят законно.
+ */
+function fitsWall(layout: Layout, wall: Wall, footprint: WallFootprint, patch: WallPatch): boolean {
+  const { from, to } = sideRange(footprint, wallFrame(layout, wall), patch.side);
+  return (
+    Math.min(...patch.along) >= roundMillimeters(from) &&
+    Math.max(...patch.along) <= roundMillimeters(to) &&
+    Math.max(...patch.heights) <= wallHeight(layout, wall)
+  );
 }
 
 function checkLevelRef(layout: Layout, entityId: string, levelId: string, report: Report): void {

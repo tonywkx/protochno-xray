@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { getEntity } from './layout';
 import { ProjectSchema, type Layout, type Project } from './schema';
-import { createStudioProject } from './test-fixtures';
+import { createPlumbedStudioLayout, createStudioProject } from './test-fixtures';
 
 function baseLayout(project: Project): Layout {
   return getEntity(project.variants, 'base').layout;
@@ -18,6 +18,21 @@ describe('ProjectSchema', () => {
   it('принимает корректный проект без изменений', () => {
     const project = createStudioProject();
     expect(ProjectSchema.parse(project)).toEqual(project);
+  });
+
+  it('принимает разводку', () => {
+    const project = createStudioProject();
+    getEntity(project.variants, 'base').layout = createPlumbedStudioLayout();
+    expect(ProjectSchema.parse(project)).toEqual(project);
+  });
+
+  it('не путает точки стены и плана', () => {
+    const result = parseChanged((project) => {
+      const layout = createPlumbedStudioLayout();
+      Object.assign(getEntity(layout.routes, 'screed'), { surface: 'wall', wallId: 'south' });
+      getEntity(project.variants, 'base').layout = layout;
+    });
+    expect(result.success).toBe(false);
   });
 
   it('принимает только целые миллиметры', () => {
@@ -72,7 +87,7 @@ describe('ProjectSchema', () => {
 
   it('отклоняет неизвестную версию схемы', () => {
     const result = parseChanged((project) => {
-      Object.assign(project, { schemaVersion: 2 });
+      Object.assign(project, { schemaVersion: 3 });
     });
     expect(result.success).toBe(false);
   });

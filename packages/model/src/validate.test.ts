@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { getEntity } from './layout';
 import type { Layout } from './schema';
-import { createStudioLayout, createStudioProject, createWallLayout } from './test-fixtures';
+import {
+  createPlumbedStudioLayout,
+  createStudioLayout,
+  createStudioProject,
+  createWallLayout,
+} from './test-fixtures';
 import { validateLayout, validateProject } from './validate';
 
 /** Проблемы в виде «код сущность» — ожидания короче и читаются глазами. */
@@ -235,5 +240,79 @@ describe('validateProject', () => {
     const project = createStudioProject();
     project.baseVariantId = 'ghost';
     expect(validateProject(project).map((issue) => issue.code)).toEqual(['missing-reference']);
+  });
+});
+
+describe('разводка', () => {
+  it('не находит проблем в студии с разводкой: ниже чистого пола — стяжка', () => {
+    expect(validateLayout(createPlumbedStudioLayout())).toEqual([]);
+  });
+
+  it('сообщает о ненайденных стенах и этажах', () => {
+    const layout = createPlumbedStudioLayout();
+    Object.assign(getEntity(layout.routes, 'riser'), { wallId: 'ghost' });
+    Object.assign(getEntity(layout.routes, 'screed'), { levelId: 'attic' });
+    Object.assign(getEntity(layout.collectors, 'manifold'), { wallId: 'ghost' });
+    expect(problemsOf(layout)).toEqual([
+      'missing-reference riser',
+      'missing-reference screed',
+      'missing-reference manifold',
+    ]);
+  });
+
+  it('замечает трассу, вывод и коллектор за гранью стены', () => {
+    const layout = createPlumbedStudioLayout();
+    // Внутренняя грань южной стены кончается в 100 мм от узлов, потолок — 2700.
+    Object.assign(getEntity(layout.routes, 'riser'), {
+      points: [
+        { u: 5901, v: 0 },
+        { u: 5000, v: 0 },
+      ],
+    });
+    Object.assign(getEntity(layout.outlets, 'washer'), { position: { u: 4500, v: 2701 } });
+    Object.assign(getEntity(layout.collectors, 'manifold'), { offset: 3500 });
+    expect(problemsOf(layout)).toEqual([
+      'out-of-wall riser',
+      'out-of-wall washer',
+      'out-of-wall manifold',
+    ]);
+  });
+
+  it('пускает внешнюю грань за узел до внешнего угла', () => {
+    const layout = createPlumbedStudioLayout();
+    const riser = getEntity(layout.routes, 'riser');
+    Object.assign(riser, {
+      side: 'right',
+      points: [
+        { u: -100, v: 0 },
+        { u: 6100, v: 0 },
+      ],
+    });
+    expect(problemsOf(layout)).toEqual([]);
+
+    Object.assign(riser, {
+      points: [
+        { u: -101, v: 0 },
+        { u: 6100, v: 0 },
+      ],
+    });
+    expect(problemsOf(layout)).toEqual(['out-of-wall riser']);
+  });
+
+  it('замечает отрезок нулевой длины', () => {
+    const layout = createPlumbedStudioLayout();
+    Object.assign(getEntity(layout.routes, 'screed'), {
+      points: [
+        { x: 100, y: 100 },
+        { x: 100, y: 100 },
+      ],
+    });
+    expect(problemsOf(layout)).toEqual(['degenerate-route screed']);
+  });
+
+  it('не падает на трассе у стены с битым узлом', () => {
+    const layout = createPlumbedStudioLayout();
+    getEntity(layout.walls, 'south').end = 'ghost';
+    expect(problemsOf(layout)).toEqual(['missing-reference south']);
   });
 });

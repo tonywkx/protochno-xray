@@ -1,0 +1,20 @@
+import { describe, expect, it } from 'vitest';
+import { migrateProject } from './migrate';
+import { ProjectSchema, SCHEMA_VERSION } from './schema';
+import { createStudioProject, createStudioProjectV1 } from './test-fixtures';
+
+describe('migrateProject', () => {
+  it('приводит v1 к текущей версии: пустой инженерный слой в каждом варианте', () => {
+    const migrated = migrateProject(createStudioProjectV1());
+    expect(ProjectSchema.parse(migrated)).toEqual(createStudioProject());
+  });
+
+  it.each([
+    ['текущую версию', createStudioProject()],
+    ['будущую версию', { ...createStudioProject(), schemaVersion: SCHEMA_VERSION + 1 }],
+    ['проект без версии', { name: 'Студия' }],
+    ['не объект', 'project'],
+  ])('возвращает как есть %s', (_, json) => {
+    expect(migrateProject(json)).toBe(json);
+  });
+});

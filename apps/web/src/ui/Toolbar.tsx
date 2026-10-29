@@ -1,19 +1,31 @@
+import { RoomKindSchema, type RoomKind } from '@pps/model';
 import { useState, type ChangeEvent, type ReactNode } from 'react';
 import type { OpeningKind } from '../editor/opening-draft';
+import type { PlanMode, RectSize } from '../editor/rect-place';
+import { ROOM_KIND_LABELS } from '../editor/rooms';
 import type { TraceTool } from '../scene/Tracer';
+import { RectSizeFields } from './MillimetersInput';
 
 export type Tool = 'select' | TraceTool['kind'];
 
 /** Толщины стен в новостройках, мм: перегородки, межкомнатные, наружные и межквартирные. */
 const THICKNESSES = [80, 100, 120, 160, 200, 250, 300, 400];
 
+/** Настройки конструктора комнат. */
+export interface PlanSettings {
+  mode: PlanMode;
+  roomKind: RoomKind;
+  size: RectSize;
+}
+
 const TOOLS: readonly { tool: Tool; label: string }[] = [
+  { tool: 'plan', label: 'План' },
   { tool: 'select', label: 'Узлы' },
   { tool: 'calibrate', label: 'Масштаб' },
   { tool: 'walls', label: 'Стены' },
   { tool: 'opening', label: 'Проём' },
   { tool: 'rooms', label: 'Комнаты' },
-  { tool: 'photos', label: 'Фото' },
+  { tool: 'photos', label: 'Фото разводки' },
 ];
 
 const OPENING_KINDS: readonly { kind: OpeningKind; label: string }[] = [
@@ -23,14 +35,23 @@ const OPENING_KINDS: readonly { kind: OpeningKind; label: string }[] = [
 ];
 
 const HINTS: Readonly<Record<Tool, string>> = {
+  plan: 'Введите размеры с рулетки и кликните на плане. У стены комната прилипает к ней и делит её с соседом.',
   select: 'Тяните узлы мышью или пальцем.',
   calibrate: 'Отметьте концы подписанного размера.',
   walls: 'Кликайте по углам. Повторный клик или Esc — закончить.',
   opening:
     'Кликните по стене у одного края проёма, потом у другого. У двери первый клик — петли, второй — куда открывается.',
   rooms: 'Кликните внутри замкнутых стен — появится комната. Клик по комнате выбирает её.',
-  photos: 'Добавьте фото стен и пола, затем привяжите каждое к стене или полу и отметьте точки.',
+  photos:
+    'Добавьте фото труб на стенах и полу, затем привяжите каждое к стене или полу и отметьте точки.',
 };
+
+const EXTEND_HINT =
+  'Поставьте пристройку стороной на внутреннюю грань стены комнаты: участок стены уберётся, комната станет Г-образной.';
+
+/** Фото привязываются к стенам: без плана их некуда привязать. */
+const PLAN_FIRST_HINT =
+  'Сначала план: соберите комнаты в «Плане» или обведите картинку, потом фото труб.';
 
 /** Картинки, которые принимаем: HEIC открывает Safari, в остальных браузерах — понятная ошибка. */
 export const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/heic,image/heif,.heic,.heif';
@@ -38,6 +59,12 @@ export const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/heic,image/he
 interface ToolbarProps {
   tool: Tool;
   onToolChange: (tool: Tool) => void;
+  plan: PlanSettings;
+  onPlanChange: (plan: PlanSettings) => void;
+  /** На плане ещё нет стен. */
+  planEmpty: boolean;
+  /** Новый проект без картинки. */
+  onNewPlan: () => void;
   /** Можно ли калибровать: есть ли подложка. */
   canCalibrate: boolean;
   thickness: number;
@@ -76,10 +103,39 @@ export function Toolbar(props: ToolbarProps) {
     }
   };
 
+  const thicknessSelect = (
+    <label>
+      Толщина{' '}
+      <select
+        value={props.thickness}
+        onChange={(event) => {
+          props.onThicknessChange(Number(event.target.value));
+        }}
+      >
+        {THICKNESSES.map((thickness) => (
+          <option key={thickness} value={thickness}>
+            {thickness} мм
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  const hint =
+    tool === 'calibrate' && measuring
+      ? 'Какой длины этот размер?'
+      : tool === 'plan' && props.plan.mode === 'extend'
+        ? EXTEND_HINT
+        : tool === 'photos' && props.planEmpty
+          ? PLAN_FIRST_HINT
+          : HINTS[tool];
+
   return (
     <div className="toolbar">
       {props.header}
       <div className="toolbar-row">
+        <button type="button" onClick={props.onNewPlan}>
+          Новый план
+        </button>
         <label className="button">
           Картинка…
           <input type="file" accept={IMAGE_ACCEPT} hidden onChange={handleFile} />
@@ -110,23 +166,17 @@ export function Toolbar(props: ToolbarProps) {
         </button>
       </div>
 
+      {tool === 'plan' && (
+        <PlanForm
+          plan={props.plan}
+          onChange={props.onPlanChange}
+          thicknessSelect={thicknessSelect}
+        />
+      )}
+
       {tool === 'walls' && (
         <div className="toolbar-row">
-          <label>
-            Толщина{' '}
-            <select
-              value={props.thickness}
-              onChange={(event) => {
-                props.onThicknessChange(Number(event.target.value));
-              }}
-            >
-              {THICKNESSES.map((thickness) => (
-                <option key={thickness} value={thickness}>
-                  {thickness} мм
-                </option>
-              ))}
-            </select>
-          </label>
+          {thicknessSelect}
           <label>
             <input
               type="checkbox"
@@ -178,10 +228,77 @@ export function Toolbar(props: ToolbarProps) {
       )}
 
       <p className="toolbar-hint" role="status">
-        {props.message ??
-          (tool === 'calibrate' && measuring ? 'Какой длины этот размер?' : HINTS[tool])}
+        {props.message ?? hint}
       </p>
     </div>
+  );
+}
+
+interface PlanFormProps {
+  plan: PlanSettings;
+  onChange: (plan: PlanSettings) => void;
+  thicknessSelect: ReactNode;
+}
+
+/** Комната или пристройка, её тип, чистые размеры с рулетки и толщина новых стен. */
+function PlanForm({ plan, onChange, thicknessSelect }: PlanFormProps) {
+  const { mode, roomKind, size } = plan;
+  return (
+    <>
+      <div className="toolbar-row">
+        <div className="segmented" role="group" aria-label="Что ставим">
+          {(
+            [
+              ['room', 'Комната'],
+              ['extend', 'Пристройка'],
+            ] as const
+          ).map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              aria-pressed={mode === value}
+              onClick={() => {
+                onChange({ ...plan, mode: value });
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {mode === 'room' && (
+          <select
+            aria-label="Тип комнаты"
+            value={roomKind}
+            onChange={(event) => {
+              onChange({ ...plan, roomKind: RoomKindSchema.parse(event.target.value) });
+            }}
+          >
+            {RoomKindSchema.options.map((kind) => (
+              <option key={kind} value={kind}>
+                {ROOM_KIND_LABELS[kind]}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      <div className="toolbar-row">
+        <RectSizeFields
+          size={size}
+          onChange={(changes) => {
+            onChange({ ...plan, size: { ...size, ...changes } });
+          }}
+        />
+        <button
+          type="button"
+          onClick={() => {
+            onChange({ ...plan, size: { width: size.depth, depth: size.width } });
+          }}
+        >
+          Повернуть
+        </button>
+      </div>
+      <div className="toolbar-row">{thicknessSelect}</div>
+    </>
   );
 }
 

@@ -1,6 +1,8 @@
 import {
+  addRectRoom,
   addWall,
   add,
+  extendRoom,
   distance,
   findEntity,
   isSamePoint,
@@ -8,8 +10,10 @@ import {
   scale,
   wallFrame,
   type Command,
+  type InnerRect,
   type Layout,
   type Point,
+  type RoomKind,
 } from '@pps/model';
 import { useThree } from '@react-three/fiber';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
@@ -25,11 +29,13 @@ import {
   Vector3,
 } from 'three/webgpu';
 import { openingDraft, type OpeningKind } from '../editor/opening-draft';
+import { placeRect, type PlanMode, type RectSize } from '../editor/rect-place';
 import { nearestWall, snapPoint, snapRef, straighten, type Snap } from '../editor/snap';
 import { toMeters, toPlanPoint, toScenePosition } from './scene-geometry';
 
 /** Инструмент обводки и его настройки. */
 export type TraceTool =
+  | { kind: 'plan'; mode: PlanMode; roomKind: RoomKind; size: RectSize; thickness: number }
   | { kind: 'walls'; thickness: number; loadBearing: boolean }
   | { kind: 'opening'; openingKind: OpeningKind }
   | { kind: 'calibrate' }
@@ -45,7 +51,7 @@ const ANCHOR_TOLERANCE = 1;
 /** Подъём и толщина подсказок над полом, мм. */
 const PREVIEW_LIFT = 10;
 const PREVIEW_HEIGHT = 20;
-/** Ширина линии калибровки, мм. */
+/** Ширина линии калибровки и контура будущей комнаты, мм. */
 const MEASURE_WIDTH = 40;
 /** Запас ширины подсказки проёма над толщиной стены, мм. */
 const OPENING_MARGIN = 60;
@@ -101,9 +107,9 @@ interface Cursor {
 }
 
 /**
- * Обводка по клику на полу этажа: цепочка стен, проём по двум точкам на стене,
- * отрезок калибровки, комната или привязка фото по клику. Перетаскивание остаётся камере,
- * Esc сбрасывает начатое.
+ * Обводка по клику на полу этажа: прямоугольник конструктора, цепочка стен, проём по двум
+ * точкам на стене, отрезок калибровки, комната или привязка фото по клику. Перетаскивание
+ * остаётся камере, Esc сбрасывает начатое.
  */
 export function Tracer(props: TracerProps) {
   const { layout, levelId, elevation, tool, measured } = props;
@@ -181,6 +187,19 @@ export function Tracer(props: TracerProps) {
     }
   };
 
+  const clickPlan = ({ point, radius }: Cursor) => {
+    if (tool.kind !== 'plan') {
+      return;
+    }
+    const inner = placeRect(layout, levelId, point, tool.size, radius, tool.mode);
+    const { thickness } = tool;
+    props.onCommand(
+      tool.mode === 'room'
+        ? addRectRoom({ levelId, inner, thickness, kind: tool.roomKind })
+        : extendRoom({ levelId, inner, thickness }),
+    );
+  };
+
   const clickOpening = ({ point, radius }: Cursor) => {
     if (tool.kind !== 'opening') {
       return;
@@ -220,7 +239,9 @@ export function Tracer(props: TracerProps) {
     if (!at) {
       return;
     }
-    if (tool.kind === 'walls') {
+    if (tool.kind === 'plan') {
+      clickPlan(at);
+    } else if (tool.kind === 'walls') {
       clickWalls(at);
     } else if (tool.kind === 'opening') {
       clickOpening(at);
@@ -287,6 +308,13 @@ export function Tracer(props: TracerProps) {
   const lift = elevation + PREVIEW_LIFT;
   return (
     <group ref={origin}>
+      {tool.kind === 'plan' && cursor && (
+        <RectPreview
+          inner={placeRect(layout, levelId, cursor.point, tool.size, cursor.radius, tool.mode)}
+          lift={lift}
+          material={tool.mode === 'room' ? GHOST_WALL : GHOST_OPENING}
+        />
+      )}
       {tool.kind === 'walls' && cursor && (
         <WallsPreview
           layout={layout}
@@ -401,6 +429,50 @@ function OpeningPreview({
       material={GHOST_OPENING}
     />
   );
+}
+
+interface RectPreviewProps {
+  inner: InnerRect;
+  lift: number;
+  material: MeshBasicNodeMaterial;
+}
+
+/**
+ * Чистый контур будущей комнаты. Стены не рисуем: общая стена остаётся соседской,
+ * а у пристройки стена на стыке уберётся.
+ */
+function RectPreview({ inner: { x, y, width, depth }, lift, material }: RectPreviewProps) {
+  const half = MEASURE_WIDTH / 2;
+  const [left, right, bottom, top] = [x + half, x + width - half, y + half, y + depth - half];
+  const sides: [Point, Point][] = [
+    [
+      { x: x, y: bottom },
+      { x: x + width, y: bottom },
+    ],
+    [
+      { x: right, y: bottom },
+      { x: right, y: top },
+    ],
+    [
+      { x: x + width, y: top },
+      { x: x, y: top },
+    ],
+    [
+      { x: left, y: top },
+      { x: left, y: bottom },
+    ],
+  ];
+  return sides.map(([from, to], index) => (
+    <Strip
+      // Стороны прямоугольника не переставляются: номер — устойчивый ключ.
+      key={index}
+      from={from}
+      to={to}
+      width={MEASURE_WIDTH}
+      lift={lift}
+      material={material}
+    />
+  ));
 }
 
 interface StripProps {

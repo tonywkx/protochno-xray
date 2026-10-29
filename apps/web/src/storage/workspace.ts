@@ -84,8 +84,8 @@ export interface WorkspaceStore {
   /** Открывает последний проект из базы. */
   start: () => Promise<void>;
   rename: (name: string) => void;
-  /** Новый проект по картинке планировки. Битая картинка — ошибка. */
-  newPlan: (file: Blob, name: string) => Promise<void>;
+  /** Новый проект по картинке планировки или без неё — пустой план. Битая картинка — ошибка. */
+  newPlan: (file: Blob | undefined, name: string) => Promise<void>;
   /**
    * Добавляет фото в открытый проект одним шагом истории, файлы сразу пишет в базу.
    * Возвращает фото, которые не открылись: остальные добавлены. Если база файлы не приняла,
@@ -253,6 +253,13 @@ export function createWorkspace({
 
       newPlan: (file, name) =>
         exclusive(async () => {
+          if (!file) {
+            await replace({
+              project: createPlanProject(undefined, name, context),
+              files: new Map(),
+            });
+            return;
+          }
           const { blob, width, height } = await images.load(file);
           const image = { id: context.newId(), width, height };
           await replace({

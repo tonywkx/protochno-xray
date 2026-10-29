@@ -9,6 +9,7 @@ import {
   polygonArea,
   removePhoto,
   removeRoom,
+  resizeRectRoom,
   roomAt,
   roomAxialArea,
   updatePhoto,
@@ -39,7 +40,7 @@ import { PhotoEditor } from './ui/PhotoEditor';
 import { PhotosPanel } from './ui/PhotosPanel';
 import { ProjectPanel } from './ui/ProjectPanel';
 import { RoomsPanel } from './ui/RoomsPanel';
-import { Toolbar, type Tool } from './ui/Toolbar';
+import { Toolbar, type PlanSettings, type Tool } from './ui/Toolbar';
 
 let persistenceRequested = false;
 
@@ -110,6 +111,11 @@ export function App() {
   const [thickness, setThickness] = useState(200);
   const [loadBearing, setLoadBearing] = useState(false);
   const [openingKind, setOpeningKind] = useState<OpeningKind>('door');
+  const [plan, setPlan] = useState<PlanSettings>({
+    mode: 'room',
+    roomKind: 'bedroom',
+    size: { width: 3000, depth: 4000 },
+  });
   const [topDown, setTopDown] = useState(false);
   const [opacity, setOpacity] = useState(0.6);
   const [measured, setMeasured] = useState<readonly [Point, Point]>();
@@ -133,17 +139,19 @@ export function App() {
   }
   const underlay = Object.values(layout.underlays).find(({ levelId }) => levelId === level?.id);
   const traceTool: TraceTool | undefined =
-    tool === 'walls'
-      ? { kind: 'walls', thickness, loadBearing }
-      : tool === 'opening'
-        ? { kind: 'opening', openingKind }
-        : tool === 'calibrate' && underlay
-          ? { kind: 'calibrate' }
-          : tool === 'rooms'
-            ? { kind: 'rooms' }
-            : tool === 'photos' && bindingPhotoId !== undefined
-              ? { kind: 'photos' }
-              : undefined;
+    tool === 'plan'
+      ? { kind: 'plan', ...plan, thickness }
+      : tool === 'walls'
+        ? { kind: 'walls', thickness, loadBearing }
+        : tool === 'opening'
+          ? { kind: 'opening', openingKind }
+          : tool === 'calibrate' && underlay
+            ? { kind: 'calibrate' }
+            : tool === 'rooms'
+              ? { kind: 'rooms' }
+              : tool === 'photos' && bindingPhotoId !== undefined
+                ? { kind: 'photos' }
+                : undefined;
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -210,6 +218,20 @@ export function App() {
     }
     setTopDown(true);
     changeTool('calibrate');
+  };
+
+  const newPlan = async () => {
+    if (!confirmLeave()) {
+      return;
+    }
+    try {
+      await workspace.getState().newPlan(undefined, 'Новый объект');
+    } catch {
+      setMessage('Не получилось создать новый план');
+      return;
+    }
+    setTopDown(true);
+    changeTool('plan');
   };
 
   const openProject = async (id: string) => {
@@ -387,6 +409,12 @@ export function App() {
       <Toolbar
         tool={tool}
         onToolChange={changeTool}
+        plan={plan}
+        onPlanChange={setPlan}
+        planEmpty={Object.keys(layout.walls).length === 0}
+        onNewPlan={() => {
+          void newPlan();
+        }}
         canCalibrate={underlay !== undefined}
         thickness={thickness}
         onThicknessChange={setThickness}
@@ -433,6 +461,9 @@ export function App() {
             onSelect={setSelectedRoomId}
             onChange={(roomId, changes) => {
               execute(updateRoom(roomId, changes));
+            }}
+            onResize={(roomId, changes) => {
+              execute(resizeRectRoom(roomId, changes));
             }}
             onRemove={(roomId) => {
               execute(removeRoom(roomId));

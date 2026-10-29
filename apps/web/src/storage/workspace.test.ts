@@ -119,6 +119,17 @@ describe('рабочее место', () => {
     expect(await image?.text()).toBe('png');
   });
 
+  it('новый план без картинки — пустой этаж без файлов', async () => {
+    const { workspace, editor } = startWorkspace(database);
+    await workspace.getState().newPlan(undefined, 'Сидоров');
+    expect(workspace.getState().project.name).toBe('Сидоров');
+    expect(workspace.getState().files.size).toBe(0);
+    const { layout } = editor.getState();
+    expect(Object.keys(layout.levels)).toHaveLength(1);
+    expect(layout.underlays).toEqual({});
+    expect(layout.walls).toEqual({});
+  });
+
   it('фото ложатся в базу одним шагом истории, неоткрывшиеся возвращаются', async () => {
     const session = startWorkspace(database);
     const { workspace, editor } = session;

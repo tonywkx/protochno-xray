@@ -6,7 +6,7 @@ import {
   type Project,
 } from '@pps/model';
 import { createStudioProject } from '@pps/model/fixtures';
-import { createPlanLayout, type PlanImage } from './new-plan';
+import { createEmptyLayout, createPlanLayout, type PlanImage } from './new-plan';
 
 // Редактор правит раскладку базового варианта, остальное в проекте — оболочка вокруг неё.
 
@@ -29,9 +29,12 @@ export function nameFromFile(fileName: string): string {
   return fileName.replace(/\.[^.]*$/, '').trim() || 'Новый проект';
 }
 
-/** Новый проект по картинке планировки: один вариант «Как в планировке». */
+/**
+ * Новый проект по картинке планировки, один вариант «Как в планировке».
+ * Без картинки — пустой план для конструктора комнат, вариант «Как на объекте».
+ */
 export function createPlanProject(
-  image: PlanImage,
+  image: PlanImage | undefined,
   name: string,
   context: CommandContext,
 ): Project {
@@ -46,8 +49,8 @@ export function createPlanProject(
     variants: {
       [variantId]: {
         id: variantId,
-        name: 'Как в планировке',
-        layout: createPlanLayout(image, context),
+        name: image ? 'Как в планировке' : 'Как на объекте',
+        layout: image ? createPlanLayout(image, context) : createEmptyLayout(context),
       },
     },
   };

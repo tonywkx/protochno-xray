@@ -1,18 +1,29 @@
-import { RoomKindSchema, type Layout, type Room, type RoomChanges } from '@pps/model';
+import {
+  roomInnerRect,
+  RoomKindSchema,
+  type Layout,
+  type RectSizeChanges,
+  type Room,
+  type RoomChanges,
+} from '@pps/model';
 import { useState } from 'react';
 import { formatArea, ROOM_KIND_LABELS, roomList } from '../editor/rooms';
+import { RectSizeFields } from './MillimetersInput';
 
 interface RoomsPanelProps {
   layout: Layout;
   selected: Room | undefined;
   onSelect: (roomId: string) => void;
   onChange: (roomId: string, changes: RoomChanges) => void;
+  onResize: (roomId: string, changes: RectSizeChanges) => void;
   onRemove: (roomId: string) => void;
 }
 
 /** Свойства выбранной комнаты и список комнат с чистой площадью. */
-export function RoomsPanel({ layout, selected, onSelect, onChange, onRemove }: RoomsPanelProps) {
+export function RoomsPanel(props: RoomsPanelProps) {
+  const { layout, selected, onSelect, onChange, onResize, onRemove } = props;
   const { rows, total } = roomList(layout);
+  const rect = selected && roomInnerRect(layout, selected);
 
   return (
     <>
@@ -27,6 +38,17 @@ export function RoomsPanel({ layout, selected, onSelect, onChange, onRemove }: R
             onRemove(selected.id);
           }}
         />
+      )}
+      {selected && rect && (
+        // Сдвигаются правая и дальняя стены комнаты.
+        <div className="toolbar-row">
+          <RectSizeFields
+            size={{ width: Math.round(rect.width), depth: Math.round(rect.depth) }}
+            onChange={(changes) => {
+              onResize(selected.id, changes);
+            }}
+          />
+        </div>
       )}
       {rows.length > 0 && (
         <div className="rooms">

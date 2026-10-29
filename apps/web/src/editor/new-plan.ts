@@ -12,13 +12,10 @@ const UNCALIBRATED_WIDTH = 12_000;
 /** Высота потолка нового этажа, мм: типичная для новостроек. */
 const CEILING_HEIGHT = 2700;
 
-/**
- * Пустая раскладка с одним этажом и картинкой под ним. Картинка лежит в первой
- * четверти плана: левый нижний угол — в начале координат.
- */
-export function createPlanLayout(image: PlanImage, context: CommandContext): Layout {
+/** Пустая раскладка с одним этажом: план собирают конструктором комнат. */
+export function createEmptyLayout(context: CommandContext): Layout {
   const levelId = context.newId();
-  const empty: Layout = {
+  return {
     levels: { [levelId]: { id: levelId, name: '1 этаж', elevation: 0, height: CEILING_HEIGHT } },
     vertices: {},
     walls: {},
@@ -31,9 +28,21 @@ export function createPlanLayout(image: PlanImage, context: CommandContext): Lay
     collectors: {},
     photos: {},
   };
+}
+
+/**
+ * Пустая раскладка с одним этажом и картинкой под ним. Картинка лежит в первой
+ * четверти плана: левый нижний угол — в начале координат.
+ */
+export function createPlanLayout(image: PlanImage, context: CommandContext): Layout {
+  const empty = createEmptyLayout(context);
+  const [level] = Object.values(empty.levels);
+  if (!level) {
+    throw new Error('В новой раскладке нет этажа');
+  }
   const scale = UNCALIBRATED_WIDTH / image.width;
   const underlay = placeUnderlay({
-    levelId,
+    levelId: level.id,
     image: image.id,
     width: image.width,
     height: image.height,

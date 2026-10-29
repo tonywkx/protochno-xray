@@ -1,6 +1,6 @@
 import { validateLayout } from '@pps/model';
 import { describe, expect, it } from 'vitest';
-import { createPlanLayout } from './new-plan';
+import { createEmptyLayout, createPlanLayout } from './new-plan';
 
 describe('createPlanLayout', () => {
   it('создаёт этаж и кладёт картинку шириной 12 м в первую четверть плана', () => {
@@ -24,6 +24,15 @@ describe('createPlanLayout', () => {
         scale: 7.5,
       },
     });
+    expect(validateLayout(layout)).toEqual([]);
+  });
+});
+
+describe('createEmptyLayout', () => {
+  it('создаёт один этаж без подложки', () => {
+    const layout = createEmptyLayout({ newId: () => 'level' });
+    expect(Object.keys(layout.levels)).toEqual(['level']);
+    expect(layout.underlays).toEqual({});
     expect(validateLayout(layout)).toEqual([]);
   });
 });

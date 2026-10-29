@@ -13,3 +13,4 @@ export * from './faces';
 export * from './migrate';
 export * from './homography';
 export * from './photos';
+export * from './rect-rooms';

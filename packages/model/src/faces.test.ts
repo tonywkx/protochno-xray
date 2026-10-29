@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { faceToSide, faceToWall, splitAlongFace, wallFace, wallToFace } from './faces';
+import {
+  faceToSide,
+  faceToWall,
+  sideOf,
+  sideToPlan,
+  splitAlongFace,
+  wallFace,
+  wallToFace,
+} from './faces';
+import { getEntity } from './layout';
 import { createStudioLayout, createWallLayout } from './test-fixtures';
 
 /** Стена p–r вдоль оси X, разделённая узлом q. Перегородка q–s уходит вниз, на правую сторону. */
@@ -191,5 +200,31 @@ describe('splitAlongFace', () => {
         { x: 100.2, y: 100 },
       ]),
     ).toEqual([]);
+  });
+});
+
+describe('sideToPlan', () => {
+  it('кладёт точку на плоскость стороны, в половине толщины от оси', () => {
+    const layout = createStudioLayout();
+    const south = getEntity(layout.walls, 'south');
+    expect(sideToPlan(layout, south, 'left', 4500)).toEqual({ x: 4500, y: 100 });
+    expect(sideToPlan(layout, south, 'right', 4500)).toEqual({ x: 4500, y: -100 });
+  });
+
+  it('отсчитывает `u` от начального узла по направлению стены', () => {
+    const layout = createStudioLayout();
+    // Восточная стена идёт с юга на север, левая сторона смотрит в комнату, на запад.
+    const point = sideToPlan(layout, getEntity(layout.walls, 'east'), 'left', 1000);
+    expect(point.x).toBeCloseTo(5900);
+    expect(point.y).toBeCloseTo(1000);
+  });
+});
+
+describe('sideOf', () => {
+  it('различает стороны по нормали к оси', () => {
+    const layout = createStudioLayout();
+    const south = getEntity(layout.walls, 'south');
+    expect(sideOf(layout, south, { x: 3000, y: 60 })).toBe('left');
+    expect(sideOf(layout, south, { x: 3000, y: -60 })).toBe('right');
   });
 });

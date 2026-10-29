@@ -1,4 +1,4 @@
-import { cross, dot, perpendicular, roundMillimeters, subtract } from './geometry';
+import { add, cross, dot, perpendicular, roundMillimeters, scale, subtract } from './geometry';
 import { getEntity, wallEndpoints } from './layout';
 import type { Layout, Point, UVPoint, Wall, WallSide } from './schema';
 import { wallFootprints, wallFrame, type WallFootprint, type WallFrame } from './walls';
@@ -110,6 +110,19 @@ export function faceToSide(
     (candidate) => candidate.wallId === wallId && candidate.side === side,
   );
   return part && alongPart(part, s);
+}
+
+/** Точка плоскости стороны `side` в `u` мм от начального узла по оси, координаты плана. */
+export function sideToPlan(layout: Layout, wall: Wall, side: WallSide, u: number): Point {
+  const frame = wallFrame(layout, wall);
+  const half = side === 'left' ? wall.thickness / 2 : -wall.thickness / 2;
+  return add(add(frame.origin, scale(frame.direction, u)), scale(frame.leftNormal, half));
+}
+
+/** Сторона стены, с которой лежит точка плана; на оси — левая. */
+export function sideOf(layout: Layout, wall: Wall, point: Point): WallSide {
+  const frame = wallFrame(layout, wall);
+  return dot(subtract(point, frame.origin), frame.leftNormal) >= 0 ? 'left' : 'right';
 }
 
 /** Кусок ломаной грани на стороне одной стены. */

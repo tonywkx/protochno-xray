@@ -5,6 +5,8 @@ import type { ProjectBundle } from './project-file';
 
 const PROJECTS = 'projects';
 const FILES = 'files';
+/** Настройки устройства по ключу, например контакты подрядчика для паспорта (ADR 0007). */
+const SETTINGS = 'settings';
 
 interface ProjectRecord {
   id: string;
@@ -80,10 +82,15 @@ export async function openDatabase(
   factory: IDBFactory = indexedDB,
   name = 'pps',
 ): Promise<IDBDatabase> {
-  const open = factory.open(name, 1);
-  open.onupgradeneeded = () => {
-    open.result.createObjectStore(PROJECTS, { keyPath: 'id' });
-    open.result.createObjectStore(FILES, { keyPath: ['projectId', 'id'] });
+  const open = factory.open(name, 2);
+  open.onupgradeneeded = ({ oldVersion }) => {
+    if (oldVersion < 1) {
+      open.result.createObjectStore(PROJECTS, { keyPath: 'id' });
+      open.result.createObjectStore(FILES, { keyPath: ['projectId', 'id'] });
+    }
+    if (oldVersion < 2) {
+      open.result.createObjectStore(SETTINGS);
+    }
   };
   const db = await request(open);
   // Другая вкладка обновляет схему: уступаем ей.
@@ -193,5 +200,23 @@ export async function deleteProject(db: IDBDatabase, id: string): Promise<void> 
   await run(db, 'readwrite', async (projects, files) => {
     await request(files.delete(projectFiles(id)));
     await request(projects.delete(id));
+  });
+}
+
+/** Настройка устройства; undefined — её ещё не сохраняли. */
+export function readSetting(db: IDBDatabase, key: string): Promise<unknown> {
+  return request(db.transaction(SETTINGS, 'readonly').objectStore(SETTINGS).get(key));
+}
+
+export function writeSetting(db: IDBDatabase, key: string, value: unknown): Promise<void> {
+  const tx = db.transaction(SETTINGS, 'readwrite');
+  tx.objectStore(SETTINGS).put(value, key);
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => {
+      resolve();
+    };
+    tx.onabort = () => {
+      reject(tx.error ?? new Error('Настройка не сохранена'));
+    };
   });
 }

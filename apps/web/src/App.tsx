@@ -20,22 +20,25 @@ import {
   type Point,
 } from '@pps/model';
 import { Canvas } from '@react-three/fiber';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { WebGPURenderer } from 'three/webgpu';
 import { useStore } from 'zustand';
 import { historyAction, isEditable } from './editor/hotkeys';
 import { ImageFormatError } from './editor/image-format';
-import { loadImage, showImages } from './editor/images';
+import { loadImage, showImages, shrinkImage } from './editor/images';
 import type { OpeningKind } from './editor/opening-draft';
 import { baseLayout, createDemoProject, nameFromFile } from './editor/project';
 import { roomTitle } from './editor/rooms';
 import { browserContext, createEditorStore } from './editor/store';
+import { EMPTY_CONTRACTOR, parseContractor, type Contractor } from './passport/contractor';
 import { isSameSurface, pickSurface, surfaceKey } from './photos/surface';
 import { LayoutScene } from './scene/LayoutScene';
+import { SceneCapture, type CaptureScene } from './scene/SceneCapture';
 import { Tracer, type TraceTool } from './scene/Tracer';
-import { openDatabase } from './storage/db';
+import { openDatabase, readSetting, writeSetting } from './storage/db';
 import { ProjectFileError, projectFileName } from './storage/project-file';
 import { createWorkspace, StorageError } from './storage/workspace';
+import { PassportPanel } from './ui/PassportPanel';
 import { PhotoEditor } from './ui/PhotoEditor';
 import { PhotosPanel } from './ui/PhotosPanel';
 import { ProjectPanel } from './ui/ProjectPanel';
@@ -57,10 +60,11 @@ function requestPersistence() {
 
 const demo = createDemoProject(browserContext);
 const editor = createEditorStore(baseLayout(demo));
+const database = openDatabase();
 const workspace = createWorkspace({
   project: demo,
   editor,
-  database: openDatabase(),
+  database,
   images: { load: loadImage, show: showImages },
   context: browserContext,
   persist: requestPersistence,
@@ -88,6 +92,23 @@ function download(file: Blob, name: string) {
   setTimeout(() => {
     URL.revokeObjectURL(url);
   }, 60_000);
+}
+
+/** Ключ контактов подрядчика в настройках устройства (ADR 0007). */
+const CONTRACTOR_SETTING = 'contractor';
+
+/** Длинная сторона кадра 3D на обложке паспорта, пиксели. */
+const COVER_SIDE = 2000;
+
+/** Отдаёт файл в «Поделиться» телефона: оттуда — в мессенджер. Отказ человека — не ошибка. */
+async function share(file: File) {
+  try {
+    await navigator.share({ files: [file], title: file.name });
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === 'AbortError')) {
+      download(file, file.name);
+    }
+  }
 }
 
 /** Этаж, который обводим: этаж подложки, а без неё — самый нижний. */
@@ -131,6 +152,17 @@ export function App() {
   const [editing, setEditing] = useState<{ photoId: string; focus?: Point }>();
   /** Поверхность в разметке трасс. */
   const [markup, setMarkup] = useState<MarkupSurface>();
+  const [contractor, setContractor] = useState<Contractor>(EMPTY_CONTRACTOR);
+  /** Что сейчас делает сборка паспорта. */
+  const [passportProgress, setPassportProgress] = useState<string>();
+  /** Собранный паспорт и то, из чего он собран. */
+  const [passport, setPassport] = useState<{
+    file: File;
+    layout: Layout;
+    name: string;
+    contractor: Contractor;
+  }>();
+  const captureScene = useRef<CaptureScene>(undefined);
 
   const level = tracedLevel(layout);
   // Отмена может убрать выбранную комнату: тогда выбора нет.
@@ -182,6 +214,73 @@ export function App() {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    database
+      .then((db) => readSetting(db, CONTRACTOR_SETTING))
+      .then(
+        (value) => {
+          // Человек мог начать вводить раньше, чем прочиталась база: его ввод важнее.
+          if (active) {
+            setContractor((current) =>
+              current === EMPTY_CONTRACTOR ? parseContractor(value) : current,
+            );
+          }
+        },
+        () => undefined,
+      );
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const changeContractor = (next: Contractor) => {
+    setContractor(next);
+    database
+      .then((db) => writeSetting(db, CONTRACTOR_SETTING, next))
+      .catch(() => {
+        setMessage('Контакты подрядчика не сохранились в браузере');
+      });
+  };
+
+  const buildPassport = async () => {
+    setPassportProgress('Снимаем 3D…');
+    setMessage(undefined);
+    try {
+      const frame = await captureScene.current?.();
+      const cover = frame ? await shrinkImage(frame, COVER_SIDE) : undefined;
+      const { buildPassport: build } = await import('./passport/build');
+      const file = await build({
+        layout,
+        title: project.name || 'Без названия',
+        address: project.site.address,
+        files,
+        cover,
+        contractor,
+        now: new Date(),
+        onProgress: setPassportProgress,
+      });
+      // Делиться файлом без нового нажатия браузер не даст: на телефоне — кнопка «Отправить».
+      if ('canShare' in navigator && navigator.canShare({ files: [file] })) {
+        setPassport({ file, layout, name: project.name, contractor });
+      } else {
+        setPassport(undefined);
+        download(file, file.name);
+      }
+    } catch {
+      setMessage('Не получилось собрать паспорт. Попробуйте ещё раз.');
+    } finally {
+      setPassportProgress(undefined);
+    }
+  };
+  // Паспорт собран из прежнего плана или с прежними контактами: отправлять его уже нельзя.
+  const readyPassport =
+    passport?.layout === layout &&
+    passport.name === project.name &&
+    passport.contractor === contractor
+      ? passport.file
+      : undefined;
 
   const changeTool = (next: Tool) => {
     setTool(next);
@@ -435,6 +534,11 @@ export function App() {
             />
           )}
         </LayoutScene>
+        <SceneCapture
+          onReady={(capture) => {
+            captureScene.current = capture;
+          }}
+        />
       </Canvas>
       <Toolbar
         tool={tool}
@@ -497,6 +601,28 @@ export function App() {
             }}
             onRemove={(roomId) => {
               execute(removeRoom(roomId));
+            }}
+          />
+        )}
+        {tool === 'xray' && (
+          <PassportPanel
+            contractor={contractor}
+            onContractorChange={changeContractor}
+            progress={passportProgress}
+            onBuild={() => {
+              void buildPassport();
+            }}
+            ready={readyPassport}
+            onShare={
+              readyPassport &&
+              (() => {
+                void share(readyPassport);
+              })
+            }
+            onDownload={() => {
+              if (readyPassport) {
+                download(readyPassport, readyPassport.name);
+              }
             }}
           />
         )}

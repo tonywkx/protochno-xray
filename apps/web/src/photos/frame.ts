@@ -11,8 +11,10 @@ import {
   type Layout,
   type PhotoAnchor,
   type Pixel,
+  type Photo,
   type Point,
 } from '@pps/model';
+import { rectify, type Raster } from './rectify';
 import { centroid } from './surface';
 
 // Развёртка поверхности фото в редакторе (ADR 0006). На стене человек работает в координатах
@@ -160,4 +162,22 @@ export function boundsOf(points: readonly Point[]): Bounds {
 
 export function expand({ minX, minY, maxX, maxY }: Bounds, margin: number): Bounds {
   return { minX: minX - margin, minY: minY - margin, maxX: maxX + margin, maxY: maxY + margin };
+}
+
+/** Пиксели фото `raster`, выпрямленные в рамку развёртки с длинной стороной `side`. */
+export function rectifyPhoto(
+  raster: Raster,
+  photo: Photo,
+  frame: Pick<SurfaceFrame, 'bounds' | 'toAnchor'>,
+  toPhoto: Homography,
+  side: number,
+): Raster {
+  const size = rasterSize(frame.bounds, side);
+  // Пиксели для выпрямления уменьшены относительно фото.
+  const scale = raster.width / photo.width;
+  const transform = multiplyHomographies(
+    [scale, 0, 0, 0, scale, 0, 0, 0, 1],
+    rectifyTransform(frame, toPhoto, size.millimetersPerPixel),
+  );
+  return rectify(raster, transform, size.width, size.height);
 }

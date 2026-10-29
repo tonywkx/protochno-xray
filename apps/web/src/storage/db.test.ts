@@ -9,9 +9,11 @@ import {
   listProjects,
   openDatabase,
   openProject,
+  readSetting,
   replaceProject,
   saveFiles,
   saveProject,
+  writeSetting,
 } from './db';
 
 /** Проект `id` с картинкой `image` под этажом студии. */
@@ -144,5 +146,33 @@ describe('база проектов', () => {
     await saveProject(db, projectWith('a', 'plan'), 2);
     expect(await hasProject(db, 'a')).toBe(true);
     expect((await openProject(db, 'a', 3))?.files.size).toBe(0);
+  });
+});
+
+describe('настройки устройства', () => {
+  it('записывает и читает настройку по ключу', async () => {
+    expect(await readSetting(db, 'contractor')).toBeUndefined();
+    await writeSetting(db, 'contractor', { name: 'ПроТочно' });
+    expect(await readSetting(db, 'contractor')).toEqual({ name: 'ПроТочно' });
+  });
+
+  it('база первой версии получает настройки и сохраняет проекты', async () => {
+    const factory = new IDBFactory();
+    const open = factory.open('pps', 1);
+    open.onupgradeneeded = () => {
+      open.result.createObjectStore('projects', { keyPath: 'id' });
+      open.result.createObjectStore('files', { keyPath: ['projectId', 'id'] });
+    };
+    await new Promise((resolve) => {
+      open.onsuccess = resolve;
+    });
+    const first = open.result;
+    await replaceProject(first, { project: projectWith('a', 'plan'), files: new Map() }, 1);
+    first.close();
+
+    const upgraded = await openDatabase(factory);
+    expect(await hasProject(upgraded, 'a')).toBe(true);
+    await writeSetting(upgraded, 'contractor', { name: 'ПроТочно' });
+    expect(await readSetting(upgraded, 'contractor')).toEqual({ name: 'ПроТочно' });
   });
 });

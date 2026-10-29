@@ -1,8 +1,7 @@
-import { multiplyHomographies, type Homography, type Photo } from '@pps/model';
+import type { Homography, Photo } from '@pps/model';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { encodeRaster, openPhoto, type OpenedPhoto } from '../editor/images';
-import { rasterSize, rectifyTransform, type SurfaceFrame } from '../photos/frame';
-import { rectify } from '../photos/rectify';
+import { rectifyPhoto, type SurfaceFrame } from '../photos/frame';
 
 // Фото на развёртке (ADR 0006): открыть файл фото и выпрямить его под точки привязки.
 
@@ -64,14 +63,7 @@ export function useRectified(
     if (!opened || !frame || !toPhoto) {
       return undefined;
     }
-    const size = rasterSize(frame.bounds, RECTIFIED_SIDE);
-    // Пиксели для выпрямления уменьшены относительно фото.
-    const scale = opened.raster.width / photo.width;
-    const transform = multiplyHomographies(
-      [scale, 0, 0, 0, scale, 0, 0, 0, 1],
-      rectifyTransform(frame, toPhoto, size.millimetersPerPixel),
-    );
-    return encodeRaster(rectify(opened.raster, transform, size.width, size.height));
+    return encodeRaster(rectifyPhoto(opened.raster, photo, frame, toPhoto, RECTIFIED_SIDE));
   });
 
   useEffect(() => {

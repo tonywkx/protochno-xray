@@ -82,15 +82,7 @@ async function decodePhoto(file: Blob): Promise<OpenedPhoto> {
   try {
     const preview = drawScaled(bitmap, PREVIEW_SIDE);
     const blob = await preview.convertToBlob({ type: 'image/jpeg', quality: JPEG_QUALITY });
-    const raster = drawScaled(bitmap, RASTER_SIDE);
-    const context = raster.getContext('2d');
-    if (!context) {
-      throw new Error('Нет 2D-контекста');
-    }
-    return {
-      url: URL.createObjectURL(blob),
-      raster: context.getImageData(0, 0, raster.width, raster.height),
-    };
+    return { url: URL.createObjectURL(blob), raster: rasterOf(bitmap) };
   } finally {
     bitmap.close();
   }
@@ -107,11 +99,54 @@ function drawScaled(bitmap: ImageBitmap, side: number): OffscreenCanvas {
   return canvas;
 }
 
-/** PNG из пикселей: выпрямленное фото для показа. */
-export async function encodeRaster({ width, height, data }: Raster): Promise<Blob> {
+/** Картинка из пикселей: PNG для показа, JPEG для паспорта, где важен размер файла. */
+export async function encodeRaster(
+  { width, height, data }: Raster,
+  type: 'image/png' | 'image/jpeg' = 'image/png',
+): Promise<Blob> {
   const canvas = new OffscreenCanvas(width, height);
-  canvas.getContext('2d')?.putImageData(new ImageData(data, width, height), 0, 0);
-  return canvas.convertToBlob({ type: 'image/png' });
+  const context = canvas.getContext('2d');
+  context?.putImageData(new ImageData(data, width, height), 0, 0);
+  if (context && type === 'image/jpeg') {
+    // В JPEG нет прозрачности: пустое вокруг выпрямленного фото было бы чёрным, делаем белым.
+    context.globalCompositeOperation = 'destination-over';
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, width, height);
+  }
+  return canvas.convertToBlob({ type, quality: JPEG_QUALITY });
+}
+
+/** Пиксели фото для выпрямления, без картинки для показа: паспорт выпрямляет фото по очереди. */
+export async function decodeRaster(file: Blob): Promise<Raster> {
+  const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  try {
+    return rasterOf(bitmap);
+  } finally {
+    bitmap.close();
+  }
+}
+
+/** Пиксели для выпрямления: редактор и паспорт берут их одинаково, иначе разойдётся масштаб. */
+function rasterOf(bitmap: ImageBitmap): Raster {
+  const raster = drawScaled(bitmap, RASTER_SIDE);
+  const context = raster.getContext('2d');
+  if (!context) {
+    throw new Error('Нет 2D-контекста');
+  }
+  return context.getImageData(0, 0, raster.width, raster.height);
+}
+
+/** JPEG с длинной стороной не больше `side`: кадр сцены для обложки паспорта. */
+export async function shrinkImage(file: Blob, side: number): Promise<Blob> {
+  const bitmap = await createImageBitmap(file);
+  try {
+    return await drawScaled(bitmap, side).convertToBlob({
+      type: 'image/jpeg',
+      quality: JPEG_QUALITY,
+    });
+  } finally {
+    bitmap.close();
+  }
 }
 
 /** Делает доступными картинки открытого проекта. Память прежних освобождается. */

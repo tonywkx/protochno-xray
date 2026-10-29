@@ -1,13 +1,22 @@
 import {
+  add,
+  dot,
   faceToSide,
   findEntity,
   getEntity,
   fitPhoto,
   roomAt,
   roomInnerPolygon,
+  roomLevel,
+  scale,
+  sideOf,
+  subtract,
   wallFace,
+  wallFrame,
   wallHeight,
+  wallLevel,
   wallToFace,
+  type Collector,
   type Layout,
   type Outlet,
   type Photo,
@@ -21,6 +30,7 @@ import {
 import { roomTitle } from '../editor/rooms';
 import { boundsOf, expand, MARGIN, type Bounds } from '../photos/frame';
 import { centroid, pickSurface, surfaceTitle } from '../photos/surface';
+import { collectorRect, type FaceRect } from './collector';
 
 // Поверхность разметки трасс (шаг 12): грань стены в замерах (s, v) от левого угла и чистого
 // пола или пол комнаты в координатах плана. Трассы и выводы всех стен грани — на одной развёртке.
@@ -40,6 +50,11 @@ export interface ViewOutlet {
   at: Point;
 }
 
+export interface ViewCollector {
+  collector: Collector;
+  rect: FaceRect;
+}
+
 export interface MarkupView {
   title: string;
   /** Контур грани или комнаты. */
@@ -50,6 +65,8 @@ export interface MarkupView {
   wall?: { face: WallFace; height: number };
   routes: ViewRoute[];
   outlets: ViewOutlet[];
+  /** Коллекторы бывают только на стенах. */
+  collectors: ViewCollector[];
   /** Фото этой поверхности, которые уже выпрямляются. */
   photos: Photo[];
 }
@@ -66,6 +83,47 @@ export function pickMarkup(
     return room && { surface: 'floor', levelId, roomId: room.id };
   }
   return picked;
+}
+
+/** Объект под тапом в 3D-рентгене; `point` — точка плана на стене. */
+export type XrayHit =
+  { kind: 'wall'; wallId: string; point: Point } | { kind: 'floor'; roomId: string };
+
+/** Насколько отойти от стороны стены, чтобы проверить, есть ли за ней комната, мм. */
+const ROOM_PROBE = 50;
+
+/**
+ * Поверхность под тапом в рентгене. `hits` — от ближнего к дальнему. Стены прозрачные и не
+ * срезаны: передняя стена закрывает пол и задние стены, а её наружная сторона без комнаты
+ * не интересна, поэтому такие стороны пропускаются. Если ничего другого под тапом нет —
+ * берётся ближайшая сторона.
+ */
+export function pickXray(layout: Layout, hits: readonly XrayHit[]): MarkupSurface | undefined {
+  let fallback: MarkupSurface | undefined;
+  for (const hit of hits) {
+    if (hit.kind === 'floor') {
+      const room = findEntity(layout.rooms, hit.roomId);
+      if (room) {
+        return { surface: 'floor', levelId: roomLevel(layout, room).id, roomId: room.id };
+      }
+      continue;
+    }
+    const wall = findEntity(layout.walls, hit.wallId);
+    const frame = wall && wallFrame(layout, wall);
+    if (!wall || !frame || frame.length === 0) {
+      continue;
+    }
+    const side = sideOf(layout, wall, hit.point);
+    const outward = scale(frame.leftNormal, side === 'left' ? 1 : -1);
+    const along = scale(frame.direction, dot(subtract(hit.point, frame.origin), frame.direction));
+    const probe = add(add(frame.origin, along), scale(outward, wall.thickness / 2 + ROOM_PROBE));
+    const surface: MarkupSurface = { surface: 'wall', wallId: wall.id, side };
+    if (roomAt(layout, wallLevel(layout, wall).id, probe)) {
+      return surface;
+    }
+    fallback ??= surface;
+  }
+  return fallback;
 }
 
 /** Поверхность разметки фото: его грань или комната, в которой стоят его точки. */
@@ -138,6 +196,10 @@ function wallView(
     const at = outlet.surface === 'wall' ? toView(outlet, outlet.position) : undefined;
     return at ? [{ outlet, at }] : [];
   });
+  const collectors = Object.values(layout.collectors).flatMap((collector): ViewCollector[] => {
+    const rect = collectorRect(face, collector);
+    return rect ? [{ collector, rect }] : [];
+  });
   const photos = Object.values(layout.photos).filter(
     ({ anchor }) =>
       anchor?.surface === 'wall' &&
@@ -158,6 +220,7 @@ function wallView(
     wall: { face, height },
     routes,
     outlets,
+    collectors,
     photos,
   };
 }
@@ -193,6 +256,7 @@ function floorView(
     bounds: expand(boundsOf(outline), MARGIN),
     routes,
     outlets,
+    collectors: [],
     photos,
   };
 }

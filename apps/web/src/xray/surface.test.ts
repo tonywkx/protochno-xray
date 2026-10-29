@@ -1,6 +1,6 @@
 import { createPlumbedStudioLayout, createWallLayout } from '@pps/model/fixtures';
 import { describe, expect, it } from 'vitest';
-import { markupOfPhoto, markupView, pickMarkup, toWallPoint } from './surface';
+import { markupOfPhoto, markupView, pickMarkup, pickXray, toWallPoint } from './surface';
 import { systemLabel } from './systems';
 
 describe('pickMarkup', () => {
@@ -16,6 +16,30 @@ describe('pickMarkup', () => {
       levelId: 'first',
       roomId: 'studio',
     });
+  });
+});
+
+describe('pickXray', () => {
+  const layout = createPlumbedStudioLayout();
+  const outer = { kind: 'wall', wallId: 'south', point: { x: 3000, y: -100 } } as const;
+
+  it('пропускает наружную сторону передней стены и берёт пол за ней', () => {
+    expect(pickXray(layout, [outer, { kind: 'floor', roomId: 'studio' }])).toEqual({
+      surface: 'floor',
+      levelId: 'first',
+      roomId: 'studio',
+    });
+  });
+
+  it('берёт сторону стены, за которой комната', () => {
+    expect(
+      pickXray(layout, [outer, { kind: 'wall', wallId: 'north', point: { x: 3000, y: 3900 } }]),
+    ).toEqual({ surface: 'wall', wallId: 'north', side: 'left' });
+  });
+
+  it('без другого под тапом оставляет наружную сторону', () => {
+    expect(pickXray(layout, [outer])).toEqual({ surface: 'wall', wallId: 'south', side: 'right' });
+    expect(pickXray(layout, [])).toBeUndefined();
   });
 });
 
@@ -55,6 +79,18 @@ describe('markupView', () => {
     ]);
     expect(view?.outlets.map(({ outlet, at }) => [outlet.id, at])).toEqual([
       ['washer', { x: 1400, y: 600 }],
+    ]);
+    expect(view?.collectors).toEqual([]);
+  });
+
+  it('показывает коллектор своей грани прямоугольником развёртки', () => {
+    const view = markupView(createPlumbedStudioLayout(), {
+      surface: 'wall',
+      wallId: 'east',
+      side: 'left',
+    });
+    expect(view?.collectors.map(({ collector, rect }) => [collector.id, rect])).toEqual([
+      ['manifold', { left: 2400, right: 2900, bottom: 300, top: 900 }],
     ]);
   });
 

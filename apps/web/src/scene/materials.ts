@@ -51,6 +51,15 @@ export function toonMaterial(color: string): MeshToonNodeMaterial {
   return material;
 }
 
+/** Стены рентгена: полупрозрачные и не пишут глубину, поэтому не закрывают трубы за собой. */
+export const XRAY_WALL_MATERIAL = new MeshToonNodeMaterial({
+  color: WALL_COLOR,
+  gradientMap,
+  transparent: true,
+  opacity: 0.35,
+  depthWrite: false,
+});
+
 export function finishColor(finishId: string | undefined, fallback: string): string {
   return (finishId === undefined ? undefined : FINISH_COLORS[finishId]) ?? fallback;
 }

@@ -42,7 +42,7 @@ import { ProjectPanel } from './ui/ProjectPanel';
 import { RoomsPanel } from './ui/RoomsPanel';
 import { RoutesEditor } from './ui/RoutesEditor';
 import { Toolbar, type PlanSettings, type Tool } from './ui/Toolbar';
-import { markupOfPhoto, pickMarkup, type MarkupSurface } from './xray/surface';
+import { markupOfPhoto, pickMarkup, pickXray, type MarkupSurface } from './xray/surface';
 
 let persistenceRequested = false;
 
@@ -401,6 +401,17 @@ export function App() {
           topDown={topDown}
           underlayOpacity={opacity}
           selectedRoomId={tool === 'rooms' ? selectedRoom?.id : undefined}
+          xray={
+            tool === 'xray'
+              ? {
+                  onPick: (hits) => {
+                    const surface = pickXray(layout, hits);
+                    setMessage(surface ? undefined : 'Тапните по стене или полу комнаты');
+                    setMarkup(surface);
+                  },
+                }
+              : undefined
+          }
         >
           {traceTool && level && (
             <Tracer
@@ -539,6 +550,8 @@ export function App() {
         <RoutesEditor
           layout={layout}
           surface={markup}
+          // Из рентгена развёртку открывают посмотреть: сначала выбор, а не новая трасса.
+          initialMode={tool === 'xray' ? 'select' : 'route'}
           files={files}
           message={message}
           onCommand={execute}

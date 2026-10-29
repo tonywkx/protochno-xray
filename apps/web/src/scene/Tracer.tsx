@@ -32,6 +32,7 @@ import { openingDraft, type OpeningKind } from '../editor/opening-draft';
 import { placeRect, type PlanMode, type RectSize } from '../editor/rect-place';
 import { nearestWall, snapPoint, snapRef, straighten, type Snap } from '../editor/snap';
 import { toMeters, toPlanPoint, toScenePosition } from './scene-geometry';
+import { CLICK_SLOP } from './pointer';
 
 /** Инструмент обводки и его настройки. */
 export type TraceTool =
@@ -45,8 +46,6 @@ export type TraceTool =
 
 /** Радиус привязки, пиксели экрана. */
 const SNAP_PIXELS = 12;
-/** Сдвиг указателя, пиксели, после которого нажатие — уже перетаскивание камеры, а не клик. */
-const CLICK_SLOP = 5;
 /** Узел после правки ищется по точке с таким допуском, мм: точка на наклонной стене округлена. */
 const ANCHOR_TOLERANCE = 1;
 /** Подъём и толщина подсказок над полом, мм. */

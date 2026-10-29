@@ -6,7 +6,7 @@ import { ROOM_KIND_LABELS } from '../editor/rooms';
 import type { TraceTool } from '../scene/Tracer';
 import { RectSizeFields } from './MillimetersInput';
 
-export type Tool = 'select' | TraceTool['kind'];
+export type Tool = 'select' | 'xray' | TraceTool['kind'];
 
 /** Толщины стен в новостройках, мм: перегородки, межкомнатные, наружные и межквартирные. */
 const THICKNESSES = [80, 100, 120, 160, 200, 250, 300, 400];
@@ -27,6 +27,7 @@ const TOOLS: readonly { tool: Tool; label: string }[] = [
   { tool: 'rooms', label: 'Комнаты' },
   { tool: 'photos', label: 'Фото разводки' },
   { tool: 'routes', label: 'Трассы' },
+  { tool: 'xray', label: 'Рентген' },
 ];
 
 const OPENING_KINDS: readonly { kind: OpeningKind; label: string }[] = [
@@ -46,7 +47,8 @@ const HINTS: Readonly<Record<Tool, string>> = {
   photos:
     'Добавьте фото труб на стенах и полу, затем привяжите каждое к стене или полу и отметьте точки.',
   routes:
-    'Кликните у стены — откроется её развёртка, внутри комнаты — пол. На них рисуются трассы и выводы.',
+    'Кликните у стены — откроется её развёртка, внутри комнаты — пол. На них рисуются трассы, выводы и коллекторы.',
+  xray: 'Стены прозрачные, трубы — цветом системы. Тап по стене или полу открывает развёртку с фото и размерами.',
 };
 
 const EXTEND_HINT =
@@ -128,7 +130,7 @@ export function Toolbar(props: ToolbarProps) {
       ? 'Какой длины этот размер?'
       : tool === 'plan' && props.plan.mode === 'extend'
         ? EXTEND_HINT
-        : (tool === 'photos' || tool === 'routes') && props.planEmpty
+        : (tool === 'photos' || tool === 'routes' || tool === 'xray') && props.planEmpty
           ? PLAN_FIRST_HINT
           : HINTS[tool];
 

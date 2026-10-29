@@ -12,19 +12,31 @@ import {
   type Wall,
   type WallFootprint,
 } from '@pps/model';
+import type { ThreeEvent } from '@react-three/fiber';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { type DirectionalLight, Vector3 } from 'three/webgpu';
 import { CUT_WALL_HEIGHT, cutawayWallIds } from './cutaway';
 import { IsometricControls } from './IsometricControls';
-import { floorColor, highlightColor, toonMaterial, WALL_COLOR, WALL_TOP_COLOR } from './materials';
+import {
+  floorColor,
+  highlightColor,
+  toonMaterial,
+  WALL_COLOR,
+  WALL_TOP_COLOR,
+  XRAY_WALL_MATERIAL,
+} from './materials';
 import {
   createFloorGeometry,
   createSolidGeometry,
   toMeters,
+  toPlanPoint,
   toScenePosition,
 } from './scene-geometry';
+import { CLICK_SLOP } from './pointer';
 import { UnderlayImage } from './UnderlayImage';
 import { VertexHandles } from './VertexHandles';
+import { XrayLayer } from './XrayLayer';
+import type { XrayHit } from '../xray/surface';
 import { layoutBounds } from './view';
 
 const BACKGROUND_COLOR = '#f3ece2';
@@ -38,6 +50,25 @@ const MIN_RADIUS_METERS = 1;
 const TOP_CAP_MATERIALS = [toonMaterial(WALL_TOP_COLOR), toonMaterial(WALL_COLOR)];
 const PLAIN_WALL_MATERIAL = toonMaterial(WALL_COLOR);
 
+/** Рентген: стены прозрачные, поверх — инженерный слой. */
+export interface XrayView {
+  /** Тап: стены и полы под ним от ближнего к дальнему. */
+  onPick: (hits: XrayHit[]) => void;
+}
+
+/** Попадания тапа по стенам и полам; меши стен и полов помечены id в `userData`. */
+function xrayHits(event: ThreeEvent<MouseEvent>): XrayHit[] {
+  return event.intersections.flatMap(({ object, point }): XrayHit[] => {
+    const { wallId, roomId } = object.userData as { wallId?: string; roomId?: string };
+    // Меши лежат в группе плана без своих сдвигов: локальные координаты меша — сцены плана.
+    return wallId
+      ? [{ kind: 'wall', wallId, point: toPlanPoint(object.worldToLocal(point.clone())) }]
+      : roomId
+        ? [{ kind: 'floor', roomId }]
+        : [];
+  });
+}
+
 interface LayoutSceneProps {
   layout: Layout;
   /** Перенос узла ручкой. Без него ручек нет: только просмотр. */
@@ -48,6 +79,8 @@ interface LayoutSceneProps {
   underlayOpacity?: number;
   /** Комната, пол которой подсвечен. */
   selectedRoomId?: string;
+  /** Режим рентгена. */
+  xray?: XrayView;
   /** Слой инструментов в координатах плана. */
   children?: ReactNode;
 }
@@ -59,6 +92,7 @@ export function LayoutScene({
   topDown = false,
   underlayOpacity = 1,
   selectedRoomId,
+  xray,
   children,
 }: LayoutSceneProps) {
   const footprints = useMemo(() => wallFootprints(layout), [layout]);
@@ -76,10 +110,15 @@ export function LayoutScene({
   const [viewDirection, setViewDirection] = useState<Point>();
   // Срез — производная раскладки и взгляда: правка сразу получает верный срез.
   // Геометрия стены перестраивается, только когда меняется её флаг `cut`.
-  // Сверху стены не загораживают план: срезать нечего.
+  // Сверху стены не загораживают план: срезать нечего. В рентгене стены прозрачные, а срез
+  // оставил бы трубы передних стен висеть в воздухе.
+  const xrayOn = xray !== undefined;
   const cutWallIds = useMemo(
-    () => (viewDirection && !topDown ? cutawayWallIds(layout, viewDirection) : new Set<string>()),
-    [layout, viewDirection, topDown],
+    () =>
+      viewDirection && !topDown && !xrayOn
+        ? cutawayWallIds(layout, viewDirection)
+        : new Set<string>(),
+    [layout, viewDirection, topDown, xrayOn],
   );
 
   // Проекцию теневой камеры three.js сам считает только при настройке теней.
@@ -106,7 +145,19 @@ export function LayoutScene({
       <IsometricControls radius={planRadius} topDown={topDown} onViewChange={setViewDirection} />
 
       {/* Центр раскладки — в начале координат: туда смотрят камера и солнце. */}
-      <group position={[-centerX, 0, -centerZ]}>
+      <group
+        position={[-centerX, 0, -centerZ]}
+        onClick={
+          xray &&
+          ((event) => {
+            // Перетаскивание камеры — не тап.
+            if (event.delta < CLICK_SLOP) {
+              event.stopPropagation();
+              xray.onPick(xrayHits(event));
+            }
+          })
+        }
+      >
         {Object.values(layout.rooms).map((room) => (
           <RoomFloor
             key={room.id}
@@ -125,6 +176,7 @@ export function LayoutScene({
                 wall={wall}
                 footprint={footprint}
                 cut={cutWallIds.has(wall.id)}
+                xray={xrayOn}
               />
             )
           );
@@ -138,6 +190,7 @@ export function LayoutScene({
               opacity={underlayOpacity}
             />
           ))}
+        {xray && <XrayLayer layout={layout} />}
         {onVertexMove && <VertexHandles layout={layout} onMove={onVertexMove} />}
         {children}
       </group>
@@ -150,9 +203,10 @@ interface WallMeshProps {
   wall: Wall;
   footprint: WallFootprint;
   cut: boolean;
+  xray: boolean;
 }
 
-function WallMesh({ layout, wall, footprint, cut }: WallMeshProps) {
+function WallMesh({ layout, wall, footprint, cut, xray }: WallMeshProps) {
   const parts = useMemo(() => {
     const { elevation } = wallLevel(layout, wall);
     const solids = wallSolids(layout, wall, footprint, cut ? CUT_WALL_HEIGHT : undefined);
@@ -173,8 +227,16 @@ function WallMesh({ layout, wall, footprint, cut }: WallMeshProps) {
     [parts],
   );
 
+  // Прозрачная стена не бросает тень: иначе пол под ней тёмный, а трубы не видны.
   return parts.map(({ geometry, material }) => (
-    <mesh key={geometry.uuid} geometry={geometry} material={material} castShadow receiveShadow />
+    <mesh
+      key={geometry.uuid}
+      geometry={geometry}
+      material={xray ? XRAY_WALL_MATERIAL : material}
+      castShadow={!xray}
+      receiveShadow={!xray}
+      userData={{ wallId: wall.id }}
+    />
   ));
 }
 
@@ -203,6 +265,7 @@ function RoomFloor({ layout, room, selected }: RoomFloorProps) {
       geometry={geometry}
       material={toonMaterial(selected ? highlightColor(floorColor(room)) : floorColor(room))}
       receiveShadow
+      userData={{ roomId: room.id }}
     />
   );
 }

@@ -1,15 +1,19 @@
 import {
+  addCollector,
   addFaceRoute,
   addOutlet,
   addRoute,
   faceToWall,
   fitPhoto,
   isSamePoint,
+  removeCollector,
   removeOutlet,
   removeRoute,
   roundPoint,
+  updateCollector,
   updateOutlet,
   updateRoute,
+  type Collector,
   type Command,
   type EngineeringSystem,
   type Layout,
@@ -21,6 +25,7 @@ import {
 import { useEffect, useEffectEvent, useRef, useState, type CSSProperties } from 'react';
 import { isEditable } from '../editor/hotkeys';
 import { surfaceFrame, type Bounds } from '../photos/frame';
+import { collectorRect, placeCollector, rectCorners, type FaceRect } from '../xray/collector';
 import { floorDimensions, wallDimensions, type Dimension } from '../xray/dimensions';
 import { snapTrace } from '../xray/snap';
 import {
@@ -28,6 +33,7 @@ import {
   toWallPoint,
   type MarkupSurface,
   type MarkupView,
+  type ViewCollector,
   type ViewOutlet,
   type ViewRoute,
 } from '../xray/surface';
@@ -36,28 +42,33 @@ import { usePanZoom, type DragPhase } from './usePanZoom';
 import { useOpenedPhoto, useRectified } from './useRectified';
 
 // Разметка трасс (шаг 12): развёртка грани стены или пол комнаты поверх выпрямленных фото.
-// Трасса — тапы по точкам с привязками, вывод — один тап. Размеры — от углов и чистого пола.
+// Трасса — тапы по точкам с привязками, вывод — один тап, коллектор — два противоположных угла.
+// Размеры — от углов и чистого пола.
 
 /** Радиус привязки, пиксели экрана. */
 const SNAP_RADIUS = 12;
 
-type Mode = 'route' | 'outlet' | 'select';
+export type MarkupMode = 'route' | 'outlet' | 'collector' | 'select';
 
-const MODES: readonly { mode: Mode; label: string }[] = [
+const MODES: readonly { mode: MarkupMode; label: string; wallOnly?: boolean }[] = [
   { mode: 'route', label: 'Трасса' },
   { mode: 'outlet', label: 'Вывод' },
+  { mode: 'collector', label: 'Коллектор', wallOnly: true },
   { mode: 'select', label: 'Выбор' },
 ];
 
-const HINTS: Readonly<Record<Mode, string>> = {
+const HINTS: Readonly<Record<MarkupMode, string>> = {
   route:
     'Тапайте по точкам трассы: она тянется к углам, полу и другим трубам. Второй тап в последнюю точку или Enter — закончить, Esc — отменить.',
   outlet: 'Тап — вывод к прибору. Тап по выводу выбирает его: можно подписать.',
-  select: 'Тап по трассе или выводу выбирает их. Точки выбранного тяните, Delete — удалить.',
+  collector:
+    'Тап — угол коллектора или шкафа, второй тап — противоположный угол. У выбранного системы включаются кнопками.',
+  select:
+    'Тап по трассе, выводу или коллектору выбирает их. Точки выбранного тяните, Delete — удалить.',
 };
 
 interface Selection {
-  kind: 'route' | 'outlet';
+  kind: 'route' | 'outlet' | 'collector';
   id: string;
 }
 
@@ -65,6 +76,8 @@ interface RoutesEditorProps {
   layout: Layout;
   surface: MarkupSurface;
   files: ReadonlyMap<string, Blob>;
+  /** С чего начать; коллектор — только на стене. */
+  initialMode?: MarkupMode;
   /** Ошибка последней правки. */
   message: string | undefined;
   /** Выполняет команду; false — правка не прошла. */
@@ -93,12 +106,15 @@ function Markup({
   layout,
   surface,
   files,
+  initialMode = 'route',
   message,
   view,
   onCommand,
   onClose,
 }: RoutesEditorProps & { view: MarkupView }) {
-  const [mode, setMode] = useState<Mode>('route');
+  const [mode, setMode] = useState<MarkupMode>(
+    initialMode === 'collector' && !view.wall ? 'route' : initialMode,
+  );
   const [system, setSystem] = useState<EngineeringSystem>('cold-water');
   const [diameter, setDiameter] = useState<number | undefined>(20);
   /** Начатая трасса в координатах развёртки. */
@@ -116,6 +132,10 @@ function Markup({
     selection?.kind === 'outlet'
       ? view.outlets.find(({ outlet }) => outlet.id === selection.id)
       : undefined;
+  const selectedCollector =
+    selection?.kind === 'collector'
+      ? view.collectors.find(({ collector }) => collector.id === selection.id)
+      : undefined;
   const selected: Route | Outlet | undefined = selectedRoute?.route ?? selectedOutlet?.outlet;
 
   const face = view.wall?.face;
@@ -123,6 +143,7 @@ function Markup({
     ...view.outline,
     ...view.routes.flatMap(({ points }) => points),
     ...view.outlets.map(({ at }) => at),
+    ...view.collectors.flatMap(({ rect }) => rectCorners(rect)),
     ...draft,
   ];
   const lines = view.wall
@@ -190,6 +211,23 @@ function Markup({
     }
   };
 
+  /** Второй угол коллектора: прямоугольник встаёт на стену первого угла. */
+  const placeCollectorAt = (corner: Point) => {
+    const first = draft[0];
+    if (!face || !first) {
+      setDraft([corner]);
+      return;
+    }
+    const placement = placeCollector(face, first, corner, view.wall?.height);
+    if (!placement) {
+      // Второй тап в ту же высоту или вертикаль: прямоугольника нет, ждём другой угол.
+      return;
+    }
+    if (onCommand(addCollector({ surface: 'wall', systems: [system], ...placement }))) {
+      setDraft([]);
+    }
+  };
+
   const select = (next: Selection | undefined) => {
     setSelection(next);
     const entity =
@@ -205,13 +243,17 @@ function Markup({
     }
   };
 
-  const changeMode = (next: Mode) => {
+  const changeMode = (next: MarkupMode) => {
     setMode(next);
     setDraft([]);
     setSelection(undefined);
   };
 
   const changeFields = (changes: { system?: EngineeringSystem; diameter?: number | undefined }) => {
+    if (selectedCollector && changes.system) {
+      toggleSystem(selectedCollector.collector, changes.system);
+      return;
+    }
     if (changes.system) {
       setSystem(changes.system);
     }
@@ -225,10 +267,24 @@ function Markup({
     }
   };
 
+  /** Система коллектора включается и выключается; последнюю не снять. */
+  const toggleSystem = (collector: Collector, value: EngineeringSystem) => {
+    const systems = collector.systems.includes(value)
+      ? collector.systems.filter((entry) => entry !== value)
+      : SYSTEMS.map((entry) => entry.system).filter(
+          (entry) => entry === value || collector.systems.includes(entry),
+        );
+    if (systems.length > 0) {
+      onCommand(updateCollector(collector.id, { systems }));
+    }
+  };
+
   const removeSelected = () => {
     if (selectedRoute && onCommand(removeRoute(selectedRoute.route.id))) {
       setSelection(undefined);
     } else if (selectedOutlet && onCommand(removeOutlet(selectedOutlet.outlet.id))) {
+      setSelection(undefined);
+    } else if (selectedCollector && onCommand(removeCollector(selectedCollector.collector.id))) {
       setSelection(undefined);
     }
   };
@@ -253,14 +309,26 @@ function Markup({
       }
     } else if (mode === 'outlet' && hit?.kind !== 'outlet') {
       placeOutlet(snap(point, unit));
+    } else if (mode === 'collector' && hit?.kind !== 'collector') {
+      // Без `from`: привязка к вертикали и горизонтали от первого угла дала бы вырожденный прямоугольник.
+      placeCollectorAt(snap(point, unit));
     } else {
+      // Выбор коллектора бросает начатый: иначе следующий тап достроит его от старого угла.
+      setDraft([]);
       select(hit);
     }
   };
 
-  /** Выбранную трассу или вывод тянут за точку: `key` — номер точки трассы или `outlet`. */
+  /**
+   * Выбранное тянут за точку: `key` — номер точки трассы, `outlet` или номер угла коллектора
+   * в `rectCorners` с приставкой `corner:`.
+   */
   const handleDrag = (key: string, point: Point, phase: DragPhase, unit: number) => {
-    const moving = selectedRoute ? selectedRoute.points[Number(key)] : selectedOutlet?.at;
+    const moving = selectedRoute
+      ? selectedRoute.points[Number(key)]
+      : selectedCollector
+        ? rectCorners(selectedCollector.rect)[cornerIndex(key)]
+        : selectedOutlet?.at;
     const at = snap(point, unit, { moving });
     if (phase === 'move') {
       setDrag({ key, at });
@@ -272,7 +340,9 @@ function Markup({
     }
     const command = selectedRoute
       ? moveRoutePoint(selectedRoute.route, Number(key), at)
-      : selectedOutlet && moveOutlet(selectedOutlet.outlet, at);
+      : selectedCollector
+        ? moveCollectorCorner(selectedCollector, cornerIndex(key), at)
+        : selectedOutlet && moveOutlet(selectedOutlet.outlet, at);
     if (command) {
       onCommand(command);
     }
@@ -284,6 +354,26 @@ function Markup({
     }
     const point = face && toWallPoint(face, route.wallId, route.side, at);
     return point && updateRoute(route.id, { points: route.points.with(index, point) });
+  };
+
+  /** Угол коллектора тянут, противоположный стоит: коллектор остаётся на своей стене. */
+  const moveCollectorCorner = (
+    { collector, rect }: ViewCollector,
+    index: number,
+    at: Point,
+  ): Command | undefined => {
+    const placement = draggedCollectorPlacement(rect, collector, index, at);
+    return placement && updateCollector(collector.id, placement);
+  };
+
+  const draggedCollectorPlacement = (
+    rect: FaceRect,
+    collector: Collector,
+    index: number,
+    at: Point,
+  ) => {
+    const fixed = rectCorners(rect)[(index + 2) % 4];
+    return face && fixed && placeCollector(face, fixed, at, view.wall?.height, collector);
   };
 
   const moveOutlet = (outlet: Outlet, at: Point): Command | undefined => {
@@ -314,7 +404,7 @@ function Markup({
       } else {
         onClose();
       }
-    } else if (event.key === 'Enter') {
+    } else if (event.key === 'Enter' && mode === 'route') {
       finish();
     } else if (event.key === 'Delete' || event.key === 'Backspace') {
       if (draft.length > 0) {
@@ -340,12 +430,46 @@ function Markup({
       ? selectedRoute.points.with(Number(drag.key), drag.at)
       : selectedRoute?.points;
   const draggedOutlet = selectedOutlet && (drag ? drag.at : selectedOutlet.at);
-  const measured = [...(draggedRoute ?? []), ...(draggedOutlet ? [draggedOutlet] : []), ...draft];
+  const draggedPlacement =
+    selectedCollector &&
+    drag &&
+    draggedCollectorPlacement(
+      selectedCollector.rect,
+      selectedCollector.collector,
+      cornerIndex(drag.key),
+      drag.at,
+    );
+  const draggedRect =
+    selectedCollector &&
+    ((face &&
+      draggedPlacement &&
+      collectorRect(face, { ...selectedCollector.collector, ...draggedPlacement })) ??
+      selectedCollector.rect);
+  // У коллектора — ближний к полу угол и верх: где он стоит и докуда доходит.
+  const measured = [
+    ...(draggedRoute ?? []),
+    ...(draggedOutlet ? [draggedOutlet] : []),
+    ...(draggedRect
+      ? [
+          { x: draggedRect.left, y: draggedRect.bottom },
+          { x: draggedRect.right, y: draggedRect.top },
+        ]
+      : []),
+    ...draft,
+  ];
   const dimensions = view.wall
     ? wallDimensions(measured, view.wall.face.length)
     : floorDimensions(measured, view.outline);
 
   const shown = selected ?? { system, diameter };
+  const isPressed = (value: EngineeringSystem) =>
+    selectedCollector
+      ? selectedCollector.collector.systems.includes(value)
+      : shown.system === value;
+  const label = selectedCollector
+    ? selectedCollector.collector.systems.map((entry) => systemLabel(entry)).join(', ')
+    : selected && systemLabel(selected.system, selected.diameter);
+  const named = selectedOutlet?.outlet ?? selectedCollector?.collector;
   return (
     <div className="photo-editor">
       <header className="photo-editor-bar">
@@ -353,12 +477,16 @@ function Markup({
           <strong>Разводка</strong>
           <span>{view.title}</span>
           <span className="photo-editor-actions">
-            {draft.length > 0 && (
+            {mode === 'route' && draft.length > 0 && (
               <button type="button" onClick={finish}>
                 Закончить трассу
               </button>
             )}
-            <button type="button" disabled={!selected} onClick={removeSelected}>
+            <button
+              type="button"
+              disabled={!selected && !selectedCollector}
+              onClick={removeSelected}
+            >
               Удалить
             </button>
             <button type="button" onClick={onClose}>
@@ -368,25 +496,27 @@ function Markup({
         </div>
         <div className="toolbar-row">
           <div className="segmented" role="group" aria-label="Что размечать">
-            {MODES.map(({ mode: value, label }) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={mode === value}
-                onClick={() => {
-                  changeMode(value);
-                }}
-              >
-                {label}
-              </button>
-            ))}
+            {MODES.filter(({ wallOnly }) => !wallOnly || view.wall).map(
+              ({ mode: value, label: title }) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={mode === value}
+                  onClick={() => {
+                    changeMode(value);
+                  }}
+                >
+                  {title}
+                </button>
+              ),
+            )}
           </div>
           <div className="segmented" role="group" aria-label="Система">
             {SYSTEMS.map(({ system: value, label, color }) => (
               <button
                 key={value}
                 type="button"
-                aria-pressed={shown.system === value}
+                aria-pressed={isPressed(value)}
                 style={{ '--system': color } as CSSProperties}
                 className="system-button"
                 onClick={() => {
@@ -397,40 +527,47 @@ function Markup({
               </button>
             ))}
           </div>
-          <label>
-            ⌀{' '}
-            <select
-              value={shown.diameter ?? ''}
-              onChange={(event) => {
-                changeFields({
-                  diameter: event.target.value === '' ? undefined : Number(event.target.value),
-                });
-              }}
-            >
-              <option value="">не знаю</option>
-              {/* Диаметр трассы из старого проекта может не быть в списке. */}
-              {[...new Set([...DIAMETERS, ...(shown.diameter ? [shown.diameter] : [])])]
-                .toSorted((a, b) => a - b)
-                .map((value) => (
-                  <option key={value} value={value}>
-                    {value} мм
-                  </option>
-                ))}
-            </select>
-          </label>
-          {selectedOutlet && (
+          {!selectedCollector && (
+            <label>
+              ⌀{' '}
+              <select
+                value={shown.diameter ?? ''}
+                onChange={(event) => {
+                  changeFields({
+                    diameter: event.target.value === '' ? undefined : Number(event.target.value),
+                  });
+                }}
+              >
+                <option value="">не знаю</option>
+                {/* Диаметр трассы из старого проекта может не быть в списке. */}
+                {[...new Set([...DIAMETERS, ...(shown.diameter ? [shown.diameter] : [])])]
+                  .toSorted((a, b) => a - b)
+                  .map((value) => (
+                    <option key={value} value={value}>
+                      {value} мм
+                    </option>
+                  ))}
+              </select>
+            </label>
+          )}
+          {named && (
             <input
-              key={`${selectedOutlet.outlet.id}:${selectedOutlet.outlet.name ?? ''}`}
+              key={`${named.id}:${named.name ?? ''}`}
               type="text"
-              placeholder="Подпись, например «Стиральная машина»"
-              defaultValue={selectedOutlet.outlet.name ?? ''}
+              placeholder={
+                selectedCollector
+                  ? 'Подпись, например «Коллектор ХВС и ГВС»'
+                  : 'Подпись, например «Стиральная машина»'
+              }
+              defaultValue={named.name ?? ''}
               onBlur={(event) => {
                 const name = event.target.value.trim();
-                if (name !== (selectedOutlet.outlet.name ?? '')) {
+                if (name !== (named.name ?? '')) {
+                  const changes = { name: name === '' ? undefined : name };
                   onCommand(
-                    updateOutlet(selectedOutlet.outlet.id, {
-                      name: name === '' ? undefined : name,
-                    }),
+                    selectedCollector
+                      ? updateCollector(named.id, changes)
+                      : updateOutlet(named.id, changes),
                   );
                 }
               }}
@@ -443,13 +580,7 @@ function Markup({
           )}
         </div>
         <p className="toolbar-hint" role="status">
-          {[
-            message,
-            selected ? systemLabel(selected.system, selected.diameter) : undefined,
-            HINTS[mode],
-          ]
-            .filter(Boolean)
-            .join(' · ')}
+          {[message, label, HINTS[mode]].filter(Boolean).join(' · ')}
         </p>
       </header>
       <div className="photo-panes markup-panes">
@@ -465,6 +596,9 @@ function Markup({
           selectedOutlet={
             selectedOutlet && draggedOutlet && { ...selectedOutlet, at: draggedOutlet }
           }
+          selectedCollector={
+            selectedCollector && draggedRect && { ...selectedCollector, rect: draggedRect }
+          }
           dimensions={dimensions}
           onTap={handleTap}
           onDrag={handleDrag}
@@ -474,8 +608,19 @@ function Markup({
   );
 }
 
-/** Трасса или вывод под пальцем. */
+const CORNER_PREFIX = 'corner:';
+
+/** Номер угла коллектора из ключа перетаскивания. */
+function cornerIndex(key: string): number {
+  return Number(key.slice(CORNER_PREFIX.length));
+}
+
+/** Трасса, вывод или коллектор под пальцем. */
 function hitOf(target: Element): Selection | undefined {
+  const collector = target.closest('[data-collector]')?.getAttribute('data-collector');
+  if (collector) {
+    return { kind: 'collector', id: collector };
+  }
   const route = target.closest('[data-route]')?.getAttribute('data-route');
   if (route) {
     return { kind: 'route', id: route };
@@ -494,6 +639,8 @@ interface MarkupPaneProps {
   selectedRoute: ViewRoute | undefined;
   /** Выбранный вывод с учётом перетаскивания. */
   selectedOutlet: ViewOutlet | undefined;
+  /** Выбранный коллектор с учётом перетаскивания. */
+  selectedCollector: ViewCollector | undefined;
   dimensions: readonly Dimension[];
   onTap: (point: Point, target: Element, unit: number) => void;
   onDrag: (key: string, point: Point, phase: DragPhase, unit: number) => void;
@@ -508,6 +655,7 @@ function MarkupPane({
   draftColor,
   selectedRoute,
   selectedOutlet,
+  selectedCollector,
   dimensions,
   onTap,
   onDrag,
@@ -542,6 +690,54 @@ function MarkupPane({
           />
         ))}
         <polygon className="surface-outline" points={path(view.outline)} />
+        {view.collectors.map(({ collector, rect }) => {
+          const isSelected = selectedCollector?.collector.id === collector.id;
+          const shown = isSelected ? selectedCollector.rect : rect;
+          const corners = rectCorners(shown);
+          return (
+            <g
+              key={collector.id}
+              data-collector={collector.id}
+              className="collector"
+              data-selected={isSelected || undefined}
+            >
+              <title>
+                {[collector.name, collector.systems.map((entry) => systemLabel(entry)).join(', ')]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </title>
+              <polygon points={path(corners)} />
+              {/* Полоски систем под верхом: видно, что расходится от коллектора. */}
+              {collector.systems.map((entry, index) => (
+                <rect
+                  key={entry}
+                  className="collector-system"
+                  x={shown.left}
+                  y={-shown.top + (index * 6 + 3) * unit}
+                  width={shown.right - shown.left}
+                  height={4 * unit}
+                  style={{ '--system': systemColor(entry) } as CSSProperties}
+                />
+              ))}
+              {collector.name && (
+                <text x={shown.left} y={-shown.top - 6 * unit} fontSize={12 * unit}>
+                  {collector.name}
+                </text>
+              )}
+              {isSelected &&
+                corners.map((corner, index) => (
+                  <circle
+                    key={index}
+                    className="trace-handle"
+                    data-drag={`${CORNER_PREFIX}${String(index)}`}
+                    cx={corner.x}
+                    cy={-corner.y}
+                    r={7 * unit}
+                  />
+                ))}
+            </g>
+          );
+        })}
         {view.routes.map(({ route, points }) => {
           const isSelected = selectedRoute?.route.id === route.id;
           const shown = isSelected ? selectedRoute.points : points;

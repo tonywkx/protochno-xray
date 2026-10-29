@@ -370,7 +370,25 @@
         stroke-width: 3px;
         cursor: grab;
       }
+      .collector {
+        cursor: pointer;
+      }
+      .collector polygon {
+        fill: rgb(143 150 156 / 45%);
+        stroke: #4d413a;
+        stroke-width: 2px;
+      }
+      .collector[data-selected] polygon {
+        stroke-width: 3px;
+      }
+      .collector-system {
+        fill: var(--system);
+      }
+      .collector .trace-handle {
+        --system: #4d413a;
+      }
       .photo-pane .outlet text,
+      .photo-pane .collector text,
       .photo-pane .dimension text {
         fill: #4d413a;
         font-weight: 600;

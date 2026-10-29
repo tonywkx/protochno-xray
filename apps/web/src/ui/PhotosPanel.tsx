@@ -11,6 +11,8 @@ interface PhotosPanelProps {
   onAdd: (files: File[]) => void;
   onBind: (photoId: string | undefined) => void;
   onEdit: (photoId: string) => void;
+  /** Разметка трасс на поверхности фото. */
+  onMarkup: (photoId: string) => void;
   onRemove: (photoId: string) => void;
 }
 
@@ -21,6 +23,7 @@ export function PhotosPanel({
   onAdd,
   onBind,
   onEdit,
+  onMarkup,
   onRemove,
 }: PhotosPanelProps) {
   const photos = Object.values(layout.photos);
@@ -71,6 +74,15 @@ export function PhotosPanel({
                   }}
                 >
                   Точки
+                </button>
+                <button
+                  type="button"
+                  disabled={!photo.anchor || fitPhoto(photo.anchor).kind !== 'fitted'}
+                  onClick={() => {
+                    onMarkup(photo.id);
+                  }}
+                >
+                  Трассы
                 </button>
                 <button
                   type="button"

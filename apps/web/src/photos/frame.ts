@@ -46,7 +46,7 @@ export interface SurfaceFrame {
 }
 
 /** Поле вокруг грани или комнаты на развёртке: фото обычно шире, мм. */
-const MARGIN = 300;
+export const MARGIN = 300;
 
 /**
  * Развёртка привязки. На полу показывается комната, в которой стоят точки, а без них —
@@ -138,7 +138,7 @@ export function rasterSize(
  * вниз, от `maxY`, а ось развёртки смотрит вверх.
  */
 export function rectifyTransform(
-  frame: SurfaceFrame,
+  frame: Pick<SurfaceFrame, 'bounds' | 'toAnchor'>,
   toPhoto: Homography,
   millimetersPerPixel: number,
 ): Homography {
@@ -147,7 +147,7 @@ export function rectifyTransform(
   return multiplyHomographies(toPhoto, multiplyHomographies(frame.toAnchor, raster));
 }
 
-function boundsOf(points: readonly Point[]): Bounds {
+export function boundsOf(points: readonly Point[]): Bounds {
   const xs = points.map(({ x }) => x);
   const ys = points.map(({ y }) => y);
   return {
@@ -158,6 +158,6 @@ function boundsOf(points: readonly Point[]): Bounds {
   };
 }
 
-function expand({ minX, minY, maxX, maxY }: Bounds, margin: number): Bounds {
+export function expand({ minX, minY, maxX, maxY }: Bounds, margin: number): Bounds {
   return { minX: minX - margin, minY: minY - margin, maxX: maxX + margin, maxY: maxY + margin };
 }

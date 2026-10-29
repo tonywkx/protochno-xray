@@ -26,6 +26,7 @@ const TOOLS: readonly { tool: Tool; label: string }[] = [
   { tool: 'opening', label: 'Проём' },
   { tool: 'rooms', label: 'Комнаты' },
   { tool: 'photos', label: 'Фото разводки' },
+  { tool: 'routes', label: 'Трассы' },
 ];
 
 const OPENING_KINDS: readonly { kind: OpeningKind; label: string }[] = [
@@ -44,6 +45,8 @@ const HINTS: Readonly<Record<Tool, string>> = {
   rooms: 'Кликните внутри замкнутых стен — появится комната. Клик по комнате выбирает её.',
   photos:
     'Добавьте фото труб на стенах и полу, затем привяжите каждое к стене или полу и отметьте точки.',
+  routes:
+    'Кликните у стены — откроется её развёртка, внутри комнаты — пол. На них рисуются трассы и выводы.',
 };
 
 const EXTEND_HINT =
@@ -125,7 +128,7 @@ export function Toolbar(props: ToolbarProps) {
       ? 'Какой длины этот размер?'
       : tool === 'plan' && props.plan.mode === 'extend'
         ? EXTEND_HINT
-        : tool === 'photos' && props.planEmpty
+        : (tool === 'photos' || tool === 'routes') && props.planEmpty
           ? PLAN_FIRST_HINT
           : HINTS[tool];
 

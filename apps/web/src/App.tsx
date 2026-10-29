@@ -40,7 +40,9 @@ import { PhotoEditor } from './ui/PhotoEditor';
 import { PhotosPanel } from './ui/PhotosPanel';
 import { ProjectPanel } from './ui/ProjectPanel';
 import { RoomsPanel } from './ui/RoomsPanel';
+import { RoutesEditor } from './ui/RoutesEditor';
 import { Toolbar, type PlanSettings, type Tool } from './ui/Toolbar';
+import { markupOfPhoto, pickMarkup, type MarkupSurface } from './xray/surface';
 
 let persistenceRequested = false;
 
@@ -127,6 +129,8 @@ export function App() {
   const [bindingPhotoId, setBindingPhotoId] = useState<string>();
   /** Фото в редакторе точек и клик на плане, которым его привязали. */
   const [editing, setEditing] = useState<{ photoId: string; focus?: Point }>();
+  /** Поверхность в разметке трасс. */
+  const [markup, setMarkup] = useState<MarkupSurface>();
 
   const level = tracedLevel(layout);
   // Отмена может убрать выбранную комнату: тогда выбора нет.
@@ -151,7 +155,9 @@ export function App() {
               ? { kind: 'rooms' }
               : tool === 'photos' && bindingPhotoId !== undefined
                 ? { kind: 'photos' }
-                : undefined;
+                : tool === 'routes'
+                  ? { kind: 'routes' }
+                  : undefined;
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -283,6 +289,17 @@ export function App() {
     }
   };
 
+  /** Клик у стены открывает разметку её грани, внутри комнаты — разметку пола. */
+  const openMarkup = (point: Point) => {
+    const surface = level && pickMarkup(layout, level.id, point);
+    if (surface) {
+      setMessage(undefined);
+      setMarkup(surface);
+    } else {
+      setMessage('Кликните у стены или внутри комнаты');
+    }
+  };
+
   /** Клик по комнате выбирает её, клик внутри замкнутых стен без комнаты — создаёт. */
   const pickRoom = (point: Point) => {
     if (!level) {
@@ -400,7 +417,9 @@ export function App() {
                 setMeasured([a, b]);
                 setMessage(undefined);
               }}
-              onFloorClick={tool === 'photos' ? bindPhoto : pickRoom}
+              onFloorClick={
+                tool === 'photos' ? bindPhoto : tool === 'routes' ? openMarkup : pickRoom
+              }
               onMiss={setMessage}
             />
           )}
@@ -488,6 +507,12 @@ export function App() {
               setMessage(undefined);
               setEditing({ photoId });
             }}
+            onMarkup={(photoId) => {
+              const anchor = findEntity(layout.photos, photoId)?.anchor;
+              const surface = anchor && markupOfPhoto(layout, anchor);
+              setMessage(surface ? undefined : 'Фото пола не попало ни в одну комнату');
+              setMarkup(surface);
+            }}
             onRemove={(photoId) => {
               execute(removePhoto(photoId));
             }}
@@ -507,6 +532,19 @@ export function App() {
           onChange={(anchor) => execute(updatePhoto(editingPhoto.id, { anchor }))}
           onClose={() => {
             setEditing(undefined);
+          }}
+        />
+      )}
+      {markup && (
+        <RoutesEditor
+          layout={layout}
+          surface={markup}
+          files={files}
+          message={message}
+          onCommand={execute}
+          onClose={() => {
+            setMarkup(undefined);
+            setMessage(undefined);
           }}
         />
       )}

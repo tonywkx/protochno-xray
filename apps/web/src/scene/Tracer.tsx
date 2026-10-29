@@ -40,7 +40,8 @@ export type TraceTool =
   | { kind: 'opening'; openingKind: OpeningKind }
   | { kind: 'calibrate' }
   | { kind: 'rooms' }
-  | { kind: 'photos' };
+  | { kind: 'photos' }
+  | { kind: 'routes' };
 
 /** Радиус привязки, пиксели экрана. */
 const SNAP_PIXELS = 12;

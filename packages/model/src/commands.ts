@@ -9,6 +9,7 @@ import {
   scale,
   subtract,
 } from './geometry';
+import { splitAlongFace, type WallFace } from './faces';
 import { findEntity, repeatsPrevious, wallEndpoints } from './layout';
 import {
   added,
@@ -370,6 +371,30 @@ export type CollectorDraft = Omit<Collector, 'id'>;
 /** Проложить трассу. Повторы соседних точек — двойной тап — схлопываются. */
 export function addRoute(draft: RouteDraft): Command {
   return addOnSurface('routes', parseRoute, draft);
+}
+
+/**
+ * Проложить трассу по грани стены, точки — в замерах `(s, v)` от левого угла и чистого пола.
+ * На каждой стене грани трасса — свой кусок (ADR 0005, пункт 4).
+ */
+export function addFaceRoute(
+  face: WallFace,
+  points: readonly Point[],
+  fields: Pick<Route, 'system' | 'diameter'>,
+): Command {
+  return (layout, context) => {
+    const pieces = splitAlongFace(face, points);
+    if (pieces.length === 0) {
+      throw new CommandError('У трассы нет ни одного отрезка');
+    }
+    let next = layout;
+    const patches = pieces.map((piece) => {
+      const patch = addRoute({ ...fields, surface: 'wall', ...piece })(next, context);
+      next = applyPatch(next, patch);
+      return patch;
+    });
+    return composePatches(...patches);
+  };
 }
 
 /** Поправить трассу: систему, диаметр, точки или поверхность. */

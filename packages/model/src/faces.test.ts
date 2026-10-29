@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { faceToWall, wallFace, wallToFace } from './faces';
+import { faceToSide, faceToWall, splitAlongFace, wallFace, wallToFace } from './faces';
 import { createStudioLayout, createWallLayout } from './test-fixtures';
 
 /** Стена p–r вдоль оси X, разделённая узлом q. Перегородка q–s уходит вниз, на правую сторону. */
@@ -76,8 +76,120 @@ describe('замеры по грани', () => {
     expect(faceToWall(face, 6000)).toEqual({ wallId: 'south', side: 'left', u: -100 });
   });
 
+  it('переводят расстояние в u заданной стороны и за краем её участка', () => {
+    const face = wallFace(createCorridor(), 'first', 'left');
+    expect(faceToSide(face, 'second', 'left', 3500)).toBe(-500);
+    expect(faceToSide(face, 'first', 'left', 3500)).toBe(2500);
+    expect(faceToSide(face, 'first', 'right', 3500)).toBeUndefined();
+  });
+
   it('не переводят точку стороны, которой нет в грани', () => {
     const face = wallFace(createStudioLayout(), 'south', 'left');
     expect(wallToFace(face, 'south', 'right', 1000)).toBeUndefined();
+  });
+});
+
+describe('splitAlongFace', () => {
+  it('на грани из одной стены переводит ломаную в u целиком', () => {
+    const face = wallFace(createStudioLayout(), 'south', 'left');
+    expect(
+      splitAlongFace(face, [
+        { x: 100, y: 300 },
+        { x: 1500.4, y: 300 },
+        { x: 1500.4, y: -40 },
+      ]),
+    ).toEqual([
+      {
+        wallId: 'south',
+        side: 'left',
+        points: [
+          { u: 5800, v: 300 },
+          { u: 4400, v: 300 },
+          { u: 4400, v: -40 },
+        ],
+      },
+    ]);
+  });
+
+  it('режет ломаную на стыке стен, высоту на стыке берёт с отрезка', () => {
+    const face = wallFace(createCorridor(), 'first', 'left');
+    expect(
+      splitAlongFace(face, [
+        { x: 2000, y: 0 },
+        { x: 4000, y: 1000 },
+        { x: 4000, y: 2000 },
+      ]),
+    ).toEqual([
+      {
+        wallId: 'second',
+        side: 'left',
+        points: [
+          { u: 1000, v: 0 },
+          { u: 0, v: 500 },
+        ],
+      },
+      {
+        wallId: 'first',
+        side: 'left',
+        points: [
+          { u: 3000, v: 500 },
+          { u: 2000, v: 1000 },
+          { u: 2000, v: 2000 },
+        ],
+      },
+    ]);
+  });
+
+  it('режет и в обратную сторону, а точка на самом стыке не даёт пустого куска', () => {
+    const face = wallFace(createCorridor(), 'first', 'left');
+    const pieces = splitAlongFace(face, [
+      { x: 3000, y: 200 },
+      { x: 1000, y: 200 },
+    ]);
+    expect(pieces).toEqual([
+      {
+        wallId: 'second',
+        side: 'left',
+        points: [
+          { u: 0, v: 200 },
+          { u: 2000, v: 200 },
+        ],
+      },
+    ]);
+  });
+
+  it('точки за краями грани отдаёт крайним участкам', () => {
+    const face = wallFace(createCorridor(), 'first', 'left');
+    const pieces = splitAlongFace(face, [
+      { x: -100, y: 0 },
+      { x: 6100, y: 0 },
+    ]);
+    expect(pieces.map(({ wallId, points }) => [wallId, points])).toEqual([
+      [
+        'second',
+        [
+          { u: 3100, v: 0 },
+          { u: 0, v: 0 },
+        ],
+      ],
+      [
+        'first',
+        [
+          { u: 3000, v: 0 },
+          { u: -100, v: 0 },
+        ],
+      ],
+    ]);
+  });
+
+  it('отбрасывает куски без длины', () => {
+    const face = wallFace(createStudioLayout(), 'south', 'left');
+    expect(splitAlongFace(face, [{ x: 100, y: 100 }])).toEqual([]);
+    expect(
+      splitAlongFace(face, [
+        { x: 100, y: 100 },
+        { x: 100.2, y: 100 },
+      ]),
+    ).toEqual([]);
   });
 });

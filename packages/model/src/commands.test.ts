@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   addCollector,
   addOutlet,
+  addFaceRoute,
   addPhotos,
   addRoom,
   addRoute,
@@ -28,6 +29,7 @@ import {
   type RouteDraft,
   type UnderlayDraft,
 } from './commands';
+import { wallFace } from './faces';
 import { getEntity, roomAxialArea, wallLength } from './layout';
 import { applyPatch, invertPatch } from './patch';
 import type { Layout, PhotoAnchor, Underlay } from './schema';
@@ -575,6 +577,66 @@ describe('splitWall и разводка', () => {
       ],
     };
     expect(() => splitWall(wallId, offset)(layout, sequentialIds())).toThrow(CommandError);
+  });
+});
+
+describe('addFaceRoute', () => {
+  /** Стена p–r, разделённая узлом q, и перегородка q–s справа: грань слева тянется через обе. */
+  const corridor = () =>
+    createWallLayout(
+      { p: [0, 0], q: [3000, 0], r: [6000, 0], s: [3000, -2000] },
+      { first: ['p', 'q'], second: ['q', 'r'], partition: ['q', 's'] },
+    );
+
+  it('кладёт на каждую стену грани свой кусок трассы', () => {
+    const layout = corridor();
+    const face = wallFace(layout, 'first', 'left');
+    const next = run(
+      layout,
+      addFaceRoute(
+        face,
+        [
+          { x: 2000, y: 300 },
+          { x: 4000, y: 300 },
+        ],
+        { system: 'hot-water', diameter: 20 },
+      ),
+    );
+    expect(Object.values(next.routes)).toEqual([
+      {
+        id: 'n1',
+        system: 'hot-water',
+        diameter: 20,
+        surface: 'wall',
+        wallId: 'second',
+        side: 'left',
+        points: [
+          { u: 1000, v: 300 },
+          { u: 0, v: 300 },
+        ],
+      },
+      {
+        id: 'n2',
+        system: 'hot-water',
+        diameter: 20,
+        surface: 'wall',
+        wallId: 'first',
+        side: 'left',
+        points: [
+          { u: 3000, v: 300 },
+          { u: 2000, v: 300 },
+        ],
+      },
+    ]);
+    expect(codes(next)).toEqual([]);
+  });
+
+  it('отказывает трассе без отрезков', () => {
+    const layout = corridor();
+    const face = wallFace(layout, 'first', 'left');
+    expect(() =>
+      addFaceRoute(face, [{ x: 100, y: 0 }], { system: 'sewer' })(layout, sequentialIds()),
+    ).toThrow(CommandError);
   });
 });
 

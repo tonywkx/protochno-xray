@@ -1,7 +1,9 @@
 import {
   fitPhoto,
   MIN_HOMOGRAPHY_PAIRS,
+  isPointInPolygon,
   roomInnerPolygon,
+  roundPoint,
   type Layout,
   type Photo,
   type PhotoAnchor,
@@ -9,6 +11,7 @@ import {
   type Point,
 } from '@pps/model';
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
+import { crossPoint, crossRoom, distanceToWall, type CrossRoom } from '../photos/cross';
 import { surfaceFrame, type FramePoint, type SurfaceFrame } from '../photos/frame';
 import { fitMessage, RESIDUAL_TOLERANCE } from '../photos/status';
 import { surfaceTitle } from '../photos/surface';
@@ -95,9 +98,16 @@ function PointsEditor({
   const selected = selection !== undefined && selection < points.length ? selection : undefined;
   /** Точка, которую тянут по фото: в привязку уходит, когда палец отпущен. */
   const [drag, setDrag] = useState<{ index: number; pixel: Pixel }>();
+  /** Тап по плану пола мимо узлов: там крестик из скотча, ждём размеры до двух стен. */
+  const [crossAt, setCrossAt] = useState<Point>();
 
   const anchorSurface = anchor.surface === 'floor' ? anchor.levelId : undefined;
   const targets = face ? wallTargets(face.length, tape) : floorTargets(layout, anchorSurface ?? '');
+  const placing = pending !== undefined || selected !== undefined;
+  const cross =
+    placing && crossAt && anchorSurface !== undefined
+      ? { at: crossAt, room: crossRoom(layout, anchorSurface, crossAt) }
+      : undefined;
   const outlines: Point[][] = face
     ? [
         [
@@ -125,6 +135,7 @@ function PointsEditor({
       if (commit(taken === -1 ? [...points, placed] : points.with(taken, placed))) {
         setPending(undefined);
         setSelection(undefined);
+        setCrossAt(undefined);
       }
     } else if (selected !== undefined && current) {
       // На узле одна точка: прежняя с него уходит.
@@ -133,6 +144,7 @@ function PointsEditor({
         .filter((_, index) => index === selected || index !== taken);
       if (commit(next)) {
         setSelection(undefined);
+        setCrossAt(undefined);
       }
     } else if (taken !== -1) {
       setSelection(taken);
@@ -142,6 +154,7 @@ function PointsEditor({
   const removeSelected = () => {
     if (selected !== undefined && commit(points.toSpliced(selected, 1))) {
       setSelection(undefined);
+      setCrossAt(undefined);
     }
   };
 
@@ -153,6 +166,7 @@ function PointsEditor({
       if (pending || selected !== undefined) {
         setPending(undefined);
         setSelection(undefined);
+        setCrossAt(undefined);
       } else {
         onClose();
       }
@@ -171,11 +185,19 @@ function PointsEditor({
   }, []);
 
   const warnings = face ? tapeWarnings(face.length, face.height, tape) : [];
-  const hint = pending
-    ? 'Теперь тап по узлу на развёртке: где эта точка на самом деле.'
-    : selected === undefined
-      ? fitMessage(fit)
-      : `Точка ${String(selected + 1)}: тяните её по фото или тапните другой узел. Delete — убрать.`;
+  const hint = cross
+    ? !cross.room
+      ? 'Крестик ставится внутри комнаты: тапните по его месту на плане.'
+      : cross.room.walls
+        ? 'Крестик: расстояния со скотча до стен ① и ②.'
+        : 'Напротив этого места нет двух стен под углом: тапните ближе к углу комнаты.'
+    : pending
+      ? face
+        ? 'Теперь тап по узлу на развёртке: где эта точка на самом деле.'
+        : 'Теперь тап по углу комнаты на плане. Если точка на крестике из скотча — тап по месту крестика.'
+      : selected === undefined
+        ? fitMessage(fit)
+        : `Точка ${String(selected + 1)}: тяните её по фото или тапните другой узел. Delete — убрать.`;
 
   return (
     <div className="photo-editor">
@@ -193,7 +215,16 @@ function PointsEditor({
           </span>
         </div>
         {face && <TapeForm tape={tape} onChange={setTape} />}
-        {face && (pending || selected !== undefined) && <ManualTarget onSubmit={assign} />}
+        {face && placing && <ManualTarget onSubmit={assign} />}
+        {cross?.room?.walls && (
+          <CrossForm
+            key={`${String(cross.at.x)},${String(cross.at.y)}`}
+            at={cross.at}
+            room={cross.room}
+            walls={cross.room.walls}
+            onSubmit={assign}
+          />
+        )}
         <p className="toolbar-hint" role="status">
           {[message, hint, ...warnings].filter(Boolean).join(' ')}
         </p>
@@ -210,10 +241,12 @@ function PointsEditor({
           onPick={(pixel) => {
             setPending(pixel);
             setSelection(undefined);
+            setCrossAt(undefined);
           }}
           onSelect={(index) => {
             setPending(undefined);
             setSelection(index);
+            setCrossAt(undefined);
           }}
           onDrag={(index, pixel, phase) => {
             const point = points[index];
@@ -238,6 +271,14 @@ function PointsEditor({
           selected={selected}
           isBad={isBad}
           onTarget={assign}
+          onFreeTap={
+            face || !placing
+              ? undefined
+              : (at) => {
+                  setCrossAt(at);
+                }
+          }
+          cross={cross}
         />
       </div>
     </div>
@@ -321,6 +362,10 @@ interface SurfacePaneProps {
   selected: number | undefined;
   isBad: (index: number) => boolean;
   onTarget: (at: Point) => void;
+  /** Тап по развёртке мимо узлов, мм поверхности. */
+  onFreeTap?: (at: Point) => void;
+  /** Место крестика и стены, до которых от него меряют. */
+  cross?: { at: Point; room: CrossRoom | undefined };
 }
 
 /** Линия скотча на развёртке стены. */
@@ -345,16 +390,20 @@ function SurfacePane({
   selected,
   isBad,
   onTarget,
+  onFreeTap,
+  cross,
 }: SurfacePaneProps) {
   const { minX, minY, maxX, maxY } = frame.bounds;
   const svg = useRef<SVGSVGElement>(null);
   const pane = usePanZoom(svg, {
     content: { x: minX, y: -maxY, width: maxX - minX, height: maxY - minY },
-    onTap: (_, target) => {
+    onTap: (point, target) => {
       const index = target.closest('[data-target]')?.getAttribute('data-target');
       const hit = index == null ? undefined : targets[Number(index)];
       if (hit) {
         onTarget(hit.at);
+      } else {
+        onFreeTap?.({ x: point.x, y: -point.y });
       }
     },
   });
@@ -397,6 +446,15 @@ function SurfacePane({
             <circle cx={at.x} cy={-at.y} r={4 * unit} />
           </g>
         ))}
+        {cross?.room?.walls?.map(({ from, to }, index) => (
+          <g key={index} className="surface-cross-wall">
+            <line x1={from.x} y1={-from.y} x2={to.x} y2={-to.y} />
+            <text x={(from.x + to.x) / 2} y={-(from.y + to.y) / 2} fontSize={16 * unit}>
+              {index === 0 ? '①' : '②'}
+            </text>
+          </g>
+        ))}
+        {cross && <Marker at={flip(cross.at)} unit={unit} label="крестик" state="pending" />}
         {points.map((at, index) => (
           <Marker
             key={index}
@@ -526,6 +584,69 @@ function ManualTarget({ onSubmit }: { onSubmit: (at: Point) => void }) {
       <button type="submit" disabled={!valid}>
         Сюда
       </button>
+    </form>
+  );
+}
+
+/**
+ * Размеры с крестика до двух стен. Сначала — расстояния до места тапа, чтобы было видно,
+ * какая стена какая; мастер правит их на числа со скотча.
+ */
+function CrossForm({
+  at,
+  room,
+  walls,
+  onSubmit,
+}: {
+  at: Point;
+  room: CrossRoom;
+  walls: NonNullable<CrossRoom['walls']>;
+  onSubmit: (at: Point) => void;
+}) {
+  const [first, second] = walls;
+  const [toFirst, setToFirst] = useState(String(Math.round(distanceToWall(at, first))));
+  const [toSecond, setToSecond] = useState(String(Math.round(distanceToWall(at, second))));
+  const isDistance = (value: string) =>
+    value !== '' && Number.isInteger(Number(value)) && Number(value) >= 0;
+  const point =
+    isDistance(toFirst) && isDistance(toSecond)
+      ? crossPoint(first, Number(toFirst), second, Number(toSecond))
+      : undefined;
+  // Опечатка в размере уводит точку за стену и портит выпрямление всего фото.
+  const outside = point !== undefined && !isPointInPolygon(point, room.outline);
+  const field = (label: string, value: string, onChange: (value: string) => void) => (
+    <label>
+      {label}{' '}
+      <input
+        type="number"
+        inputMode="numeric"
+        min={0}
+        step={1}
+        value={value}
+        onChange={(event) => {
+          onChange(event.target.value);
+        }}
+      />
+    </label>
+  );
+  return (
+    <form
+      className="toolbar-row"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (point && !outside) {
+          onSubmit(roundPoint(point));
+        }
+      }}
+    >
+      {field('До стены ①', toFirst, setToFirst)}
+      {field('До стены ②', toSecond, setToSecond)}
+      <button type="submit" disabled={!point || outside}>
+        Сюда
+      </button>
+      {outside && (
+        <span className="toolbar-hint">Точка выходит за комнату: проверьте размеры.</span>
+      )}
     </form>
   );
 }

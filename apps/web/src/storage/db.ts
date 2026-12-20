@@ -29,6 +29,12 @@ export interface SavedProject {
   name: string;
   updatedAt: number;
   openedAt: number;
+  express?: boolean;
+  issuedAt?: number;
+}
+
+export function projectSummary(project: Project) {
+  return project.survey ? { express: true, issuedAt: project.survey.issuedAt } : {};
 }
 
 function request<T>(req: IDBRequest<T>): Promise<T> {
@@ -109,6 +115,7 @@ export async function listProjects(db: IDBDatabase): Promise<SavedProject[]> {
     .map(({ id, project, updatedAt, openedAt }) => ({
       id,
       name: project.name,
+      ...projectSummary(project),
       updatedAt,
       openedAt,
     }))

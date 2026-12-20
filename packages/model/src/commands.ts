@@ -453,7 +453,7 @@ export function addPhotos(drafts: readonly PhotoDraft[]): Command {
 /** Поправить подпись или привязку фото; `anchor: undefined` снимает привязку. */
 export function updatePhoto(
   photoId: string,
-  changes: Partial<Pick<Photo, 'name' | 'anchor'>>,
+  changes: Partial<Pick<Photo, 'name' | 'anchor' | 'marks' | 'capture'>>,
 ): Command {
   return (layout) => {
     const photo = requireEntity(layout.photos, photoId);
@@ -463,6 +463,19 @@ export function updatePhoto(
       Object.fromEntries(Object.entries(merged).filter(([, value]) => value !== undefined)),
     );
     return isSameJson(next, photo) ? [] : [changed('photos', photo, next)];
+  };
+}
+
+/** Новая съёмка сохраняет раздел и id. Координаты прошлого кадра больше не применимы. */
+export function retakePhoto(photoId: string, draft: PhotoDraft): Command {
+  return (layout) => {
+    const old = requireEntity(layout.photos, photoId);
+    const next = parsePhoto(layout, {
+      ...draft,
+      id: photoId,
+      ...(old.capture && { capture: old.capture }),
+    });
+    return [changed('photos', old, next)];
   };
 }
 

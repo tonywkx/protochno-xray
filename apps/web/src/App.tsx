@@ -25,19 +25,19 @@ import { WebGPURenderer } from 'three/webgpu';
 import { useStore } from 'zustand';
 import { historyAction, isEditable } from './editor/hotkeys';
 import { ImageFormatError } from './editor/image-format';
-import { loadImage, showImages, shrinkImage } from './editor/images';
+import { shrinkImage } from './editor/images';
 import type { OpeningKind } from './editor/opening-draft';
-import { baseLayout, createDemoProject, nameFromFile } from './editor/project';
+import { nameFromFile } from './editor/project';
 import { roomTitle } from './editor/rooms';
-import { browserContext, createEditorStore } from './editor/store';
+
 import { EMPTY_CONTRACTOR, parseContractor, type Contractor } from './passport/contractor';
 import { isSameSurface, pickSurface, surfaceKey } from './photos/surface';
 import { LayoutScene } from './scene/LayoutScene';
 import { SceneCapture, type CaptureScene } from './scene/SceneCapture';
 import { Tracer, type TraceTool } from './scene/Tracer';
-import { openDatabase, readSetting, writeSetting } from './storage/db';
+import { readSetting, writeSetting } from './storage/db';
 import { ProjectFileError, projectFileName } from './storage/project-file';
-import { createWorkspace, StorageError } from './storage/workspace';
+import { StorageError } from './storage/workspace';
 import { PassportPanel } from './ui/PassportPanel';
 import { PhotoEditor } from './ui/PhotoEditor';
 import { PhotosPanel } from './ui/PhotosPanel';
@@ -47,30 +47,7 @@ import { RoutesEditor } from './ui/RoutesEditor';
 import { Toolbar, type PlanSettings, type Tool } from './ui/Toolbar';
 import { markupOfPhoto, pickMarkup, pickXray, type MarkupSurface } from './xray/surface';
 
-let persistenceRequested = false;
-
-/** Просит браузер не стирать базу при нехватке места. Firefox спрашивает человека, поэтому один раз. */
-function requestPersistence() {
-  // Вне безопасного контекста, например по http с телефона в локальной сети, StorageManager нет.
-  if (!persistenceRequested && 'storage' in navigator) {
-    persistenceRequested = true;
-    navigator.storage.persist().catch(() => undefined);
-  }
-}
-
-const demo = createDemoProject(browserContext);
-const editor = createEditorStore(baseLayout(demo));
-const database = openDatabase();
-const workspace = createWorkspace({
-  project: demo,
-  editor,
-  database,
-  images: { load: loadImage, show: showImages },
-  context: browserContext,
-  persist: requestPersistence,
-});
-void workspace.getState().start();
-
+import { editor, workspace, database } from './session';
 // `?webgl` в адресе включает фолбэк, чтобы проверить WebGL 2 в браузере с WebGPU.
 const forceWebGL = new URLSearchParams(window.location.search).has('webgl');
 
@@ -120,7 +97,7 @@ function tracedLevel(layout: Layout) {
   return Object.values(layout.levels).toSorted((a, b) => a.elevation - b.elevation)[0];
 }
 
-export function App() {
+export function App({ onExit }: { onExit: () => void }) {
   const [backend, setBackend] = useState<Backend>();
   const layout = useStore(editor, (state) => state.layout);
   const issues = useStore(editor, (state) => state.issues);
@@ -130,7 +107,8 @@ export function App() {
   const saveStatus = useStore(workspace, (state) => state.status);
   /** Номер открытия: другой проект пересоздаёт сцену, и камера берёт новый кадр. */
   const opened = useStore(workspace, (state) => state.opened);
-  const [tool, setTool] = useState<Tool>('select');
+  const buildPlan = !!project.survey && Object.keys(layout.walls).length === 0;
+  const [tool, setTool] = useState<Tool>(buildPlan ? 'plan' : 'select');
   const [thickness, setThickness] = useState(200);
   const [loadBearing, setLoadBearing] = useState(false);
   const [openingKind, setOpeningKind] = useState<OpeningKind>('door');
@@ -139,7 +117,7 @@ export function App() {
     roomKind: 'bedroom',
     size: { width: 3000, depth: 4000 },
   });
-  const [topDown, setTopDown] = useState(false);
+  const [topDown, setTopDown] = useState(buildPlan);
   const [opacity, setOpacity] = useState(0.6);
   const [measured, setMeasured] = useState<readonly [Point, Point]>();
   /** Номер шага истории для инструмента: отмена и повтор сбрасывают начатую обводку. */
@@ -201,17 +179,10 @@ export function App() {
         setHistoryStep((step) => step + 1);
       }
     };
-    // Вкладку прячут или закрывают: отложенная запись уходит сразу.
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
-        void workspace.getState().flush();
-      }
-    };
     window.addEventListener('keydown', handleKeyDown);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
 
@@ -567,25 +538,30 @@ export function App() {
         }}
         message={message}
         header={
-          <ProjectPanel
-            id={project.id}
-            name={project.name}
-            status={saveStatus}
-            saved={saved}
-            onRename={workspace.getState().rename}
-            onOpen={(id) => {
-              void openProject(id);
-            }}
-            onExport={() => {
-              void exportProject();
-            }}
-            onImport={(file) => {
-              void importProject(file);
-            }}
-            onRemove={() => {
-              void removeProject();
-            }}
-          />
+          <>
+            <button type="button" onClick={onExit}>
+              ← Объекты
+            </button>
+            <ProjectPanel
+              id={project.id}
+              name={project.name}
+              status={saveStatus}
+              saved={saved}
+              onRename={workspace.getState().rename}
+              onOpen={(id) => {
+                void openProject(id);
+              }}
+              onExport={() => {
+                void exportProject();
+              }}
+              onImport={(file) => {
+                void importProject(file);
+              }}
+              onRemove={() => {
+                void removeProject();
+              }}
+            />
+          </>
         }
       >
         {tool === 'rooms' && (

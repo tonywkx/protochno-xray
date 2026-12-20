@@ -1,5 +1,11 @@
 import 'fake-indexeddb/auto';
-import { calibrateUnderlay, getEntity, moveVertex, type CommandContext } from '@pps/model';
+import {
+  updatePhoto,
+  calibrateUnderlay,
+  getEntity,
+  moveVertex,
+  type CommandContext,
+} from '@pps/model';
 import { IDBFactory } from 'fake-indexeddb';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { baseLayout, createDemoProject } from '../editor/project';
@@ -275,4 +281,69 @@ describe('рабочее место', () => {
     expect(failed).toEqual([{ name: 'IMG_1.jpg', error: expect.any(StorageError) as unknown }]);
     expect(session.editor.getState().layout.photos).toEqual({});
   });
+});
+
+it('переносит фотопаспорт с отметками в редактор после перезагрузки и через .xray', async () => {
+  const database = openDatabase(new IDBFactory());
+  const phone = startWorkspace(database);
+  const state = phone.workspace.getState();
+  await state.newSurvey('Садовая 12', {
+    type: 'Дом',
+    systems: ['cold-water'],
+    tasks: [{ id: 'one', kind: 'room', title: 'Ванная' }],
+  });
+  await state.addPhotos([new File(['pixels'], 'a.jpg')], { taskId: 'one', subject: 'Стена' });
+  const reload = startWorkspace(database);
+  await reload.workspace.getState().start();
+  const photo = Object.values(reload.editor.getState().layout.photos)[0];
+  if (!photo) throw new Error('Снимок пропал');
+  expect(photo.capture?.subject).toBe('Стена');
+  reload.editor.getState().execute(
+    updatePhoto(photo.id, {
+      marks: [
+        {
+          kind: 'size',
+          system: 'cold-water',
+          from: { x: 0, y: 0 },
+          to: { x: 0.5, y: 1 },
+          label: '420 мм',
+        },
+      ],
+    }),
+  );
+  await reload.workspace.getState().flush();
+  const file = await reload.workspace.getState().exportFile();
+  const desktop = startWorkspace(openDatabase(new IDBFactory()));
+  await desktop.workspace.getState().importFile(file, () => false);
+  expect(desktop.workspace.getState().project).toEqual(reload.workspace.getState().project);
+  expect(await desktop.workspace.getState().files.get(photo.image)?.text()).toBe('pixels');
+  expect(desktop.editor.getState().layout.photos[photo.id]?.marks?.[0]?.label).toBe('420 мм');
+});
+
+it('пересъёмка сохраняет раздел и меняет файл только после успешной записи', async () => {
+  const { workspace, editor } = startWorkspace(openDatabase(new IDBFactory()));
+  const state = workspace.getState();
+  await state.newSurvey('Дом', {
+    type: 'Дом',
+    systems: ['heating'],
+    tasks: [{ id: 'one', title: 'Зал', kind: 'room' }],
+  });
+  const capture = { taskId: 'one', subject: 'Пол' };
+  await state.addPhotos([new File(['first'], 'first.jpg')], capture);
+  const original = Object.values(editor.getState().layout.photos)[0];
+  if (!original) throw new Error('Нет фото');
+  await state.addPhotos(
+    [new File(['bad'], 'bad.heic', { type: 'image/heic' })],
+    capture,
+    original.id,
+  );
+  expect(editor.getState().layout.photos[original.id]).toEqual(original);
+  await state.addPhotos([new File(['next'], 'next.jpg')], capture, original.id);
+  expect(Object.keys(editor.getState().layout.photos)).toEqual([original.id]);
+  const next = editor.getState().layout.photos[original.id];
+  expect(next?.capture).toEqual(capture);
+  expect(next?.image).not.toBe(original.image);
+  editor.getState().undo();
+  expect(editor.getState().layout.photos[original.id]).toEqual(original);
+  await state.flush();
 });

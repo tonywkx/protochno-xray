@@ -240,6 +240,46 @@ export const PhotoAnchorSchema = z.discriminatedUnion('surface', [
   }),
 ]);
 
+// Точки в долях кадра после поворота EXIF. Значение размера вводится по замеру.
+const Fraction = z.number().min(0).max(1);
+const MarkPoint = z.strictObject({ x: Fraction, y: Fraction });
+const MarkSchema = z.strictObject({
+  kind: z.enum(['size', 'arrow', 'text']),
+  from: MarkPoint,
+  to: MarkPoint,
+  label: z.string().max(48),
+  system: EngineeringSystemSchema,
+});
+
+export const CaptureTaskSchema = z.strictObject({
+  id: Id,
+  kind: z.enum(['room', 'manifold', 'radiator', 'circuit']),
+  title: z.string().trim().min(1).max(80),
+  skipped: z.boolean().optional(),
+  ports: z.array(z.string().max(64)).optional(),
+  room: z.string().max(80).optional(),
+  connection: z.string().max(40).optional(),
+  material: z.string().max(40).optional(),
+  diameter: PositiveMillimeters.optional(),
+  pitch: PositiveMillimeters.optional(),
+  length: PositiveMillimeters.optional(),
+  port: z.string().max(32).optional(),
+  note: z.string().max(500).optional(),
+});
+
+export const SurveySchema = z.strictObject({
+  type: z.enum(['Квартира', 'Дом']),
+  systems: z.array(EngineeringSystemSchema).min(1),
+  tasks: z
+    .array(CaptureTaskSchema)
+    .min(1)
+    .refine((tasks) => new Set(tasks.map((task) => task.id)).size === tasks.length),
+  issuedAt: z.int().nonnegative().optional(),
+});
+export type Survey = z.infer<typeof SurveySchema>;
+export type CaptureTask = z.infer<typeof CaptureTaskSchema>;
+export type PhotoMark = z.infer<typeof MarkSchema>;
+
 export const PhotoSchema = z.strictObject({
   id: Id,
   /** Id файла фото в хранилище проекта. */
@@ -252,6 +292,8 @@ export const PhotoSchema = z.strictObject({
   name: z.string().optional(),
   /** Не задана — фото ещё не привязали. */
   anchor: PhotoAnchorSchema.optional(),
+  capture: z.strictObject({ taskId: Id, subject: z.string().max(80) }).optional(),
+  marks: z.array(MarkSchema).optional(),
 });
 
 export const LayoutSchema = z.strictObject({
@@ -289,13 +331,14 @@ export const SiteSchema = z.strictObject({
 });
 
 /** Версия формата, которую пишет и читает приложение. Старые приводит к ней `migrateProject`. */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export const ProjectSchema = z.strictObject({
   schemaVersion: z.literal(SCHEMA_VERSION),
   id: Id,
   name: z.string(),
   site: SiteSchema,
+  survey: SurveySchema.optional(),
   baseVariantId: Id,
   variants: z.record(Id, VariantSchema),
 });

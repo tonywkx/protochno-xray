@@ -1,3 +1,5 @@
+import { loadFont, formatDate, passportFileName } from './resources';
+export { formatDate, passportFileName } from './resources';
 import { fitPhoto, type Layout } from '@pps/model';
 import { decodeRaster, encodeRaster } from '../editor/images';
 import { rectifyPhoto, surfaceFrame } from '../photos/frame';
@@ -70,27 +72,6 @@ export async function buildPassport(input: PassportInput): Promise<File> {
   return new File([pdf as Uint8Array<ArrayBuffer>], passportFileName(input.title), {
     type: 'application/pdf',
   });
-}
-
-/** «29 октября 2026». */
-export function formatDate(date: Date): string {
-  return new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })
-    .format(date)
-    .replace(/\s*г\.$/, '');
-}
-
-/** Имя файла паспорта без символов, запрещённых в именах файлов Windows и macOS. */
-export function passportFileName(title: string): string {
-  const safe = title.replace(/[\\/:*?"<>|]/g, '_').trim();
-  return safe ? `Паспорт разводки — ${safe}.pdf` : 'Паспорт разводки.pdf';
-}
-
-async function loadFont(url: string): Promise<Uint8Array> {
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error('Не загрузился шрифт паспорта');
-  }
-  return bytesOf(await response.blob());
 }
 
 async function bytesOf(blob: Blob): Promise<Uint8Array> {

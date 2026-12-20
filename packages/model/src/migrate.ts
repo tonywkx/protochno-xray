@@ -31,7 +31,11 @@ function withLayouts(project: Json, version: number, added: Json): Json {
 }
 
 /** Миграция из версии `index + 1` в следующую. */
-const MIGRATIONS: readonly ((project: Json) => Json)[] = [addEngineeringLayer, addPhotos];
+const MIGRATIONS: readonly ((project: Json) => Json)[] = [
+  addEngineeringLayer,
+  addPhotos,
+  (project) => ({ ...project, schemaVersion: 4 }),
+];
 
 /**
  * Проект старой версии, приведённый к текущей. Текущую, будущую и неизвестную версию

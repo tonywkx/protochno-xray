@@ -1,4 +1,12 @@
-import { addPhotos, type CommandContext, type PhotoDraft, type Project } from '@pps/model';
+import {
+  addPhotos,
+  retakePhoto,
+  SurveySchema,
+  type Survey,
+  type CommandContext,
+  type PhotoDraft,
+  type Project,
+} from '@pps/model';
 import type { StoreApi } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 import {
@@ -14,6 +22,7 @@ import {
   hasProject,
   listProjects,
   openProject,
+  projectSummary,
   replaceProject,
   saveFiles,
   saveProject,
@@ -84,6 +93,8 @@ export interface WorkspaceStore {
   /** Открывает последний проект из базы. */
   start: () => Promise<void>;
   rename: (name: string) => void;
+  newSurvey: (address: string, survey: Survey) => Promise<void>;
+  updateSurvey: (survey: Survey) => void;
   /** Новый проект по картинке планировки или без неё — пустой план. Битая картинка — ошибка. */
   newPlan: (file: Blob | undefined, name: string) => Promise<void>;
   /**
@@ -91,7 +102,11 @@ export interface WorkspaceStore {
    * Возвращает фото, которые не открылись: остальные добавлены. Если база файлы не приняла,
    * не добавляется ни одно — ошибка у каждого `StorageError`.
    */
-  addPhotos: (files: readonly File[]) => Promise<PhotoFailure[]>;
+  addPhotos: (
+    files: readonly File[],
+    capture?: PhotoDraft['capture'],
+    replaceId?: string,
+  ) => Promise<PhotoFailure[]>;
   open: (id: string) => Promise<void>;
   /**
    * Открывает файл проекта. Проект с тем же id заменяется, только если `confirmReplace`
@@ -103,6 +118,12 @@ export interface WorkspaceStore {
   remove: () => Promise<void>;
   /** Записывает отложенное сразу: вкладку прячут или закрывают. */
   flush: () => Promise<void>;
+}
+
+function reopen(project: Project): Project {
+  return project.survey?.issuedAt
+    ? { ...project, survey: { ...project.survey, issuedAt: undefined } }
+    : project;
 }
 
 const SAVING: SaveStatus = { kind: 'saving' };
@@ -120,6 +141,7 @@ function upsert(saved: readonly SavedProject[], project: Project, at: number): S
   const entry = {
     id: project.id,
     name: project.name,
+    ...projectSummary(project),
     updatedAt: at,
     openedAt: existing?.openedAt ?? at,
   };
@@ -163,7 +185,7 @@ export function createWorkspace({
     editor.subscribe(({ layout }) => {
       const { project: current } = get();
       if (layout !== baseLayout(current)) {
-        set({ project: withBaseLayout(current, layout), status: SAVING });
+        set({ project: withBaseLayout(reopen(current), layout), status: SAVING });
         autosave.schedule();
       }
     });
@@ -247,7 +269,14 @@ export function createWorkspace({
         }),
 
       rename: (name) => {
-        set((state) => ({ project: { ...state.project, name }, status: SAVING }));
+        set((state) => ({
+          project: {
+            ...reopen(state.project),
+            name,
+            ...(state.project.survey && { site: { ...state.project.site, address: name } }),
+          },
+          status: SAVING,
+        }));
         autosave.schedule();
       },
 
@@ -268,8 +297,28 @@ export function createWorkspace({
           });
         }),
 
-      addPhotos: (files) =>
+      newSurvey: (address, survey) =>
         exclusive(async () => {
+          const next = createPlanProject(undefined, address, context);
+          await replace({
+            project: {
+              ...next,
+              site: { ...next.site, address },
+              survey: SurveySchema.parse(survey),
+            },
+            files: new Map(),
+          });
+        }),
+      updateSurvey: (survey) => {
+        set(({ project }) => ({
+          project: { ...project, survey: SurveySchema.parse(survey) },
+          status: SAVING,
+        }));
+        autosave.schedule();
+      },
+      addPhotos: (files, capture, replaceId) =>
+        exclusive(async () => {
+          if (replaceId && files.length !== 1) throw new Error('Для пересъёмки нужен один файл');
           const failed: PhotoFailure[] = [];
           const drafts: PhotoDraft[] = [];
           const blobs = new Map<string, Blob>();
@@ -278,7 +327,7 @@ export function createWorkspace({
               const { blob, width, height } = await images.load(file);
               const image = context.newId();
               blobs.set(image, blob);
-              drafts.push({ image, width, height, name: file.name });
+              drafts.push({ ...(capture && { capture }), image, width, height, name: file.name });
             } catch (error) {
               failed.push({ name: file.name, error });
             }
@@ -298,7 +347,12 @@ export function createWorkspace({
           const merged = new Map([...get().files, ...blobs]);
           images.show(merged);
           set({ files: merged });
-          editor.getState().execute(addPhotos(drafts));
+          editor
+            .getState()
+            .execute(
+              replaceId && drafts[0] ? retakePhoto(replaceId, drafts[0]) : addPhotos(drafts),
+            );
+          if (capture) await autosave.flush();
           return failed;
         }),
 

@@ -141,7 +141,7 @@ export function createPlumbedStudioLayout(): Layout {
 
 export function createStudioProject(): Project {
   return {
-    schemaVersion: 3,
+    schemaVersion: 4,
     id: 'project',
     name: 'Студия',
     site: { complex: 'ЖК Пример', geo: { lat: 56.85, lon: 53.2 }, planNorth: 0 },

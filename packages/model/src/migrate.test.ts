@@ -23,3 +23,10 @@ describe('migrateProject', () => {
     expect(migrateProject(json)).toBe(json);
   });
 });
+
+it('открывает v3 без изменения геометрии и исходного проекта', () => {
+  const old = { ...createStudioProject(), schemaVersion: 3 };
+  const current = ProjectSchema.parse(migrateProject(old));
+  expect(current).toEqual(createStudioProject());
+  expect(old.schemaVersion).toBe(3);
+});
